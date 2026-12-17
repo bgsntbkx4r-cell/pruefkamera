@@ -52,3 +52,7 @@ Bei jeder neuen Version gehst du so vor:
 - Klassifizierung (ab 0.5): Create ML `MLImageClassifier` direkt auf dem iPhone, Transfer Learning mit Scene Print (Revision 2) und logistischer Regression, Augmentation über `ImageAugmentationOptions`. Das Modell wird auf dem Gerät kompiliert und über Vision/Core ML ausgeführt.
 - Positionsnachführung: normierte Kreuzkorrelation (NCC) der Referenz-ROI im verkleinerten Graustufenbild innerhalb des Suchbereichs.
 - Der Build läuft über `.github/workflows/build.yml` bei jedem Push auf `main`.
+
+## Export
+
+Unter Einstellungen → **Export** entsteht eine ZIP-Datei mit den angelernten Bildern (nach Klasse sortiert), allen Einstellungen, dem Trainingsbericht, der Lernqualität, der ROI und der Historie mit Bewertungen (`historie.csv` plus Bilder). Teilen kannst du sie per AirDrop, Mail oder über die Dateien-App.

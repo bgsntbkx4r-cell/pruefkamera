@@ -25,7 +25,7 @@ final class ROIStore: ObservableObject {
 
     private static let configKey = "roiConfig"
     private let directory = Storage.directory("ROI")
-    private var referenceURL: URL { directory.appendingPathComponent("reference.jpg") }
+    var referenceURL: URL { directory.appendingPathComponent("reference.jpg") }
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.configKey),

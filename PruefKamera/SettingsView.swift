@@ -29,6 +29,10 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.unknownCheck) private var unknownCheck = true
     @AppStorage(AppSettings.Key.unknownTolerance) private var unknownTolerance = 1.5
     @State private var confirmReset = false
+    @State private var exportURL: URL?
+    @State private var exporting = false
+    @State private var exportError: String?
+    @State private var exportHistoryImages = true
 
     private var versionText: String {
         let info = Bundle.main.infoDictionary
@@ -156,6 +160,47 @@ struct SettingsView: View {
                     Text("Gilt nur, wenn ausschließlich iO-Teile angelernt sind: Schwelle = größte Abweichung der iO-Teile × Toleranz. Sind auch niO-Teile angelernt, legt die App die Schwelle selbst so fest, dass sich iO und niO am besten trennen.")
                 }
 
+                Section {
+                    Toggle("Bilder der Historie mitnehmen", isOn: $exportHistoryImages)
+                    Button {
+                        Task {
+                            exporting = true
+                            exportError = nil
+                            exportURL = nil
+                            do {
+                                exportURL = try await Exporter.makeExport(
+                                    model: model,
+                                    options: .init(includeHistoryImages: exportHistoryImages)
+                                )
+                            } catch {
+                                exportError = "Export fehlgeschlagen: \(error.localizedDescription)"
+                            }
+                            exporting = false
+                        }
+                    } label: {
+                        HStack {
+                            Text("Export erstellen")
+                            if exporting {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(exporting)
+                    if let exportURL {
+                        ShareLink(item: exportURL) {
+                            Label("Export teilen (\(fileSize(exportURL)))", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    if let exportError {
+                        Text(exportError).foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("Export")
+                } footer: {
+                    Text("Packt angelernte Bilder mit Klasse, alle Einstellungen, Trainingsbericht, Lernqualität, ROI und die Historie mit Bewertungen in eine ZIP-Datei. Über „Teilen“ kannst du sie per AirDrop, Mail oder in die Dateien-App schicken und hier im Chat hochladen.")
+                }
+
                 Section("Statistik") {
                     Button("Statistik zurücksetzen", role: .destructive) { confirmReset = true }
                 }
@@ -184,5 +229,10 @@ struct SettingsView: View {
                 Button("Zurücksetzen", role: .destructive) { model.resetStats() }
             }
         }
+    }
+
+    private func fileSize(_ url: URL) -> String {
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }
