@@ -60,6 +60,7 @@ final class AppModel: ObservableObject {
         }
         let tool = AppSettings.tool
         let calibration = classifier.calibration
+        let known = AppSettings.unknownCheck ? classifier.knownCalibration : nil
         let trainedModel = trainer.model
         switch tool {
         case .anomaly where calibration == nil:
@@ -75,21 +76,30 @@ final class AppModel: ObservableObject {
         let reference = roi.reference
 
         do {
-            let (result, roiResult) = try await Task.detached(priority: .userInitiated) {
+            let (result, roiResult, unknown) = try await Task.detached(priority: .userInitiated) {
                 let roiResult = ROIProcessor.apply(image, config: roiConfig, reference: reference)
                 // Teil im Suchbereich nicht gefunden → niO, ohne Klassifizierung.
                 guard roiResult.found else {
                     let notFound = Classification(verdict: .nio, confidence: 1, score: .infinity,
                                                   threshold: calibration?.threshold ?? 0.5, worstTile: nil)
-                    return (notFound, roiResult)
+                    return (notFound, roiResult, false)
                 }
                 if tool == .classifier, let trainedModel {
-                    return (try Trainer.classify(roiResult.image, model: trainedModel), roiResult)
+                    // Bekannt-Prüfung: Ähnelt das Bild keinem angelernten Teil, ist es niO („Unbekannt“),
+                    // egal was der Klassifikator sagt. Er kennt nur seine zwei Klassen.
+                    if let known {
+                        let prints = try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid)
+                        let gate = try Classifier.classify(prints, calibration: known)
+                        if gate.verdict == .nio {
+                            return (gate, roiResult, true)
+                        }
+                    }
+                    return (try Trainer.classify(roiResult.image, model: trainedModel), roiResult, false)
                 }
                 guard let calibration else { throw AppError(message: "Nicht angelernt.") }
                 let prints = try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid)
                 let result = try Classifier.classify(prints, calibration: calibration)
-                return (result, roiResult)
+                return (result, roiResult, false)
             }.value
 
             // Freigabeschwelle: iO nur, wenn das Werkzeug sich sicher genug ist.
@@ -112,6 +122,7 @@ final class AppModel: ObservableObject {
                 threshold: result.threshold,
                 defectRect: verdict == .nio ? Self.defectRect(tile: result.worstTile, roi: roiResult.rect) : nil,
                 belowMinimum: belowMinimum ? true : nil,
+                unknown: unknown ? true : nil,
                 minIOConfidence: minIO
             )
             count(verdict)

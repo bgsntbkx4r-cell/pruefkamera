@@ -21,6 +21,9 @@ final class Classifier: ObservableObject {
     @Published private(set) var samples: [SampleInfo] = []
     @Published private(set) var calibration: Calibration?
     @Published private(set) var calibrationMessage: String?
+    /// Bekannt-Prüfung: Vergleich mit ALLEN angelernten Teilen (iO und niO).
+    /// Weicht ein Bild stärker ab als die Schwelle, gilt es als unbekannt.
+    @Published private(set) var knownCalibration: Calibration?
     @Published private(set) var isCalibrating = false
 
     private var prints: [UUID: PrintSet] = [:]
@@ -108,20 +111,26 @@ final class Classifier: ObservableObject {
         let io = samples.filter { $0.label == .io }.compactMap { prints[$0.id] }
         let nio = samples.filter { $0.label == .nio }.compactMap { prints[$0.id] }
         let tolerance = AppSettings.tolerance
+        let unknownTolerance = AppSettings.unknownTolerance
+        let all = io + nio
 
         guard io.count >= 2 else {
             calibration = nil
+            knownCalibration = nil
             isCalibrating = false
             calibrationMessage = "Mindestens 2 iO-Teile anlernen, besser 10 oder mehr."
             return
         }
         isCalibrating = true
         calibrationTask = Task { [weak self] in
-            let result: Result<Calibration, Error> = await Task.detached(priority: .userInitiated) {
-                Result { try Classifier.calibrate(io: io, nio: nio, tolerance: tolerance) }
+            let (result, known): (Result<Calibration, Error>, Calibration?) = await Task.detached(priority: .userInitiated) {
+                let result = Result { try Classifier.calibrate(io: io, nio: nio, tolerance: tolerance) }
+                let known = try? Classifier.calibrate(io: all, nio: [], tolerance: unknownTolerance)
+                return (result, known)
             }.value
             guard !Task.isCancelled, let self else { return }
             self.isCalibrating = false
+            self.knownCalibration = known
             switch result {
             case .success(let calibration):
                 self.calibration = calibration

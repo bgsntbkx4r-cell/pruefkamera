@@ -206,6 +206,9 @@ struct ResultBanner: View {
 extension ResultBanner {
     static func detail(_ record: InspectionRecord) -> String {
         let confidence = Int((record.confidence * 100).rounded())
+        if record.unknown == true {
+            return "Unbekannt: ähnelt keinem angelernten Teil · \(record.durationMs) ms"
+        }
         if record.belowMinimum == true, let minIO = record.minIOConfidence {
             return "iO-Sicherheit \(confidence) % < \(Int((minIO * 100).rounded())) % · \(record.durationMs) ms"
         }

@@ -26,6 +26,8 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.zoom) private var zoom = 1.0
     @AppStorage(AppSettings.Key.manualFocus) private var manualFocus = false
     @AppStorage(AppSettings.Key.lensPosition) private var lensPosition = 0.5
+    @AppStorage(AppSettings.Key.unknownCheck) private var unknownCheck = true
+    @AppStorage(AppSettings.Key.unknownTolerance) private var unknownTolerance = 1.5
     @State private var confirmReset = false
 
     private var versionText: String {
@@ -51,6 +53,20 @@ struct SettingsView: View {
                 }
 
                 if toolRaw == InspectionTool.classifier.rawValue {
+                    Section {
+                        Toggle("Unbekanntes als niO", isOn: $unknownCheck)
+                        if unknownCheck {
+                            VStack(alignment: .leading) {
+                                Text("Toleranz \(unknownTolerance, specifier: "%.2f")")
+                                Slider(value: $unknownTolerance, in: 1.0...3.0, step: 0.05)
+                            }
+                        }
+                    } header: {
+                        Text("Bekannt-Prüfung")
+                    } footer: {
+                        Text("Vor der Klassifizierung wird jedes Bild mit allen angelernten Teilen verglichen, iO und niO. Ähnelt es keinem davon, z. B. bei leerer Unterlage, Hand oder Fremdteil, ist das Ergebnis niO mit dem Hinweis „Unbekannt“. Kleiner = strenger. Die Schwelle ist die größte Abweichung unter den angelernten Teilen × Toleranz.")
+                    }
+
                     Section {
                         Toggle("Helligkeit", isOn: $augExposure)
                         Toggle("Unschärfe", isOn: $augBlur)
@@ -163,6 +179,7 @@ struct SettingsView: View {
             .onChange(of: torchLevel) { _, _ in camera.setTorch(on: torchOn, level: torchLevel) }
             .onChange(of: fifoMax) { _, _ in history.trim() }
             .onChange(of: tolerance) { _, _ in classifier.recalibrate() }
+            .onChange(of: unknownTolerance) { _, _ in classifier.recalibrate() }
             .confirmationDialog("Statistik auf 0 setzen?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Zurücksetzen", role: .destructive) { model.resetStats() }
             }
