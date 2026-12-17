@@ -20,6 +20,9 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var threshold: Double? = nil
     /// Auffälligster Bereich (normiert) bei niO.
     var defectRect: CGRect? = nil
+    /// true: Werkzeug sagte iO, aber unter der eingestellten iO-Mindestsicherheit → niO.
+    var belowMinimum: Bool? = nil
+    var minIOConfidence: Double? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

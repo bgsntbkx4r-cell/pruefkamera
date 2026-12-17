@@ -92,11 +92,16 @@ final class AppModel: ObservableObject {
                 return (result, roiResult)
             }.value
 
+            // Freigabeschwelle: iO nur, wenn das Werkzeug sich sicher genug ist.
+            let minIO = AppSettings.minIOConfidence
+            let belowMinimum = result.verdict == .io && result.confidence < minIO
+            let verdict: Verdict = belowMinimum ? .nio : result.verdict
+
             let durationMs = Int(Date().timeIntervalSince(start) * 1000)
             let record = InspectionRecord(
                 id: UUID(),
                 date: Date(),
-                verdict: result.verdict,
+                verdict: verdict,
                 confidence: result.confidence,
                 durationMs: durationMs,
                 source: source,
@@ -105,9 +110,11 @@ final class AppModel: ObservableObject {
                 matchScore: roiResult.score,
                 anomalyScore: result.score.isFinite ? result.score : nil,
                 threshold: result.threshold,
-                defectRect: result.verdict == .nio ? Self.defectRect(tile: result.worstTile, roi: roiResult.rect) : nil
+                defectRect: verdict == .nio ? Self.defectRect(tile: result.worstTile, roi: roiResult.rect) : nil,
+                belowMinimum: belowMinimum ? true : nil,
+                minIOConfidence: minIO
             )
-            count(result.verdict)
+            count(verdict)
             history.add(record, image: AppSettings.saveImages ? image : nil)
             lastRecord = record
             lastImage = UIImage(cgImage: image)

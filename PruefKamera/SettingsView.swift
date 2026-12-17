@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage("aug_rotation") private var augRotation = true
     @AppStorage("aug_flip") private var augFlip = false
 
+    @AppStorage(AppSettings.Key.minIOConfidence) private var minIOConfidence = 0.5
     @State private var confirmReset = false
 
     private var versionText: String {
@@ -85,6 +86,17 @@ struct SettingsView: View {
                     Text("Speicher (FIFO)")
                 } footer: {
                     Text("Ist der Speicher voll, wird die älteste Prüfung samt Bild gelöscht.")
+                }
+
+                Section {
+                    VStack(alignment: .leading) {
+                        Text("iO nur ab Sicherheit \(Int((minIOConfidence * 100).rounded())) %")
+                        Slider(value: $minIOConfidence, in: 0.5...0.99, step: 0.01)
+                    }
+                } header: {
+                    Text("iO-Freigabe")
+                } footer: {
+                    Text("Ein Teil wird nur dann als iO bewertet, wenn das Werkzeug mindestens so sicher ist. Sonst ist es niO, und im Ergebnis steht, dass die iO-Sicherheit unter der Schwelle lag. 50 % bedeutet: keine zusätzliche Hürde. Bei „Klassifizierung“ ist die Sicherheit die Modellwahrscheinlichkeit, bei „Anomalie“ der Abstand zur Schwelle.")
                 }
 
                 Section {

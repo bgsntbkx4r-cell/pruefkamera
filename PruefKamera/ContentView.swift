@@ -188,7 +188,7 @@ struct ResultBanner: View {
                 .font(.system(size: 56, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
             if let record {
-                Text("Sicherheit \(Int((record.confidence * 100).rounded())) % · \(record.durationMs) ms")
+                Text(Self.detail(record))
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.9))
             } else {
@@ -200,6 +200,16 @@ struct ResultBanner: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
         .background(record?.verdict.color ?? Color.gray, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+extension ResultBanner {
+    static func detail(_ record: InspectionRecord) -> String {
+        let confidence = Int((record.confidence * 100).rounded())
+        if record.belowMinimum == true, let minIO = record.minIOConfidence {
+            return "iO-Sicherheit \(confidence) % < \(Int((minIO * 100).rounded())) % · \(record.durationMs) ms"
+        }
+        return "Sicherheit \(confidence) % · \(record.durationMs) ms"
     }
 }
 

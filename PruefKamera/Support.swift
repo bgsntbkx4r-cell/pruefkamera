@@ -26,6 +26,7 @@ enum AppSettings {
         static let tolerance = "toleranceV2"
         static let triggerInterval = "triggerInterval"
         static let tool = "tool"
+        static let minIOConfidence = "minIOConfidence"
     }
 
     static func registerDefaults() {
@@ -42,6 +43,7 @@ enum AppSettings {
             Key.tolerance: 1.2,
             Key.triggerInterval: 1.0,
             Key.tool: InspectionTool.anomaly.rawValue,
+            Key.minIOConfidence: 0.5,
         ])
     }
 
@@ -50,6 +52,8 @@ enum AppSettings {
     static var torchOn: Bool { UserDefaults.standard.bool(forKey: Key.torchOn) }
     static var torchLevel: Double { UserDefaults.standard.double(forKey: Key.torchLevel) }
     static var tolerance: Double { UserDefaults.standard.double(forKey: Key.tolerance) }
+    /// iO nur, wenn die Sicherheit für iO mindestens diesen Wert hat (0,5 … 0,99).
+    static var minIOConfidence: Double { min(max(UserDefaults.standard.double(forKey: Key.minIOConfidence), 0.5), 0.99) }
     static var tool: InspectionTool {
         InspectionTool(rawValue: UserDefaults.standard.string(forKey: Key.tool) ?? "") ?? .anomaly
     }
