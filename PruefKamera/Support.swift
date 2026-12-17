@@ -1,0 +1,71 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+/// Ergebnis einer Prüfung.
+enum Verdict: String, Codable, Hashable, CaseIterable {
+    case io = "iO"
+    case nio = "niO"
+
+    var color: Color { self == .io ? .green : .red }
+}
+
+/// Fehler mit verständlicher Meldung für die Anzeige.
+struct AppError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+/// Einstellungen, gespeichert in UserDefaults. Die Views nutzen dieselben Schlüssel über @AppStorage.
+enum AppSettings {
+    enum Key {
+        static let fifoMax = "fifoMax"
+        static let saveImages = "saveImages"
+        static let torchOn = "torchOn"
+        static let torchLevel = "torchLevel"
+        static let tolerance = "tolerance"
+    }
+
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            Key.fifoMax: 200,
+            Key.saveImages: true,
+            Key.torchOn: false,
+            Key.torchLevel: 0.5,
+            Key.tolerance: 2.0,
+        ])
+    }
+
+    static var fifoMax: Int { max(1, UserDefaults.standard.integer(forKey: Key.fifoMax)) }
+    static var saveImages: Bool { UserDefaults.standard.bool(forKey: Key.saveImages) }
+    static var torchOn: Bool { UserDefaults.standard.bool(forKey: Key.torchOn) }
+    static var torchLevel: Double { UserDefaults.standard.double(forKey: Key.torchLevel) }
+    static var tolerance: Double { UserDefaults.standard.double(forKey: Key.tolerance) }
+}
+
+/// Ordner im App-Speicher.
+enum Storage {
+    static func directory(_ name: String) -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let url = base.appendingPathComponent(name, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+}
+
+/// JPEG-Erzeugung, optional verkleinert (für Vorschaubilder).
+enum JPEG {
+    static func data(from image: CGImage, maxSide: CGFloat? = nil, quality: CGFloat = 0.85) -> Data? {
+        let uiImage = UIImage(cgImage: image)
+        guard let maxSide else { return uiImage.jpegData(compressionQuality: quality) }
+
+        let scale = min(1, maxSide / max(uiImage.size.width, uiImage.size.height))
+        let size = CGSize(width: uiImage.size.width * scale, height: uiImage.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            uiImage.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return small.jpegData(compressionQuality: quality)
+    }
+}

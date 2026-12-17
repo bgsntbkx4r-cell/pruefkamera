@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   PruefKamera:
@@ -26,8 +26,6 @@ targets:
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: Die Kamera wird benötigt, um Prüfteile aufzunehmen und als iO oder niO zu bewerten.
         NSLocalNetworkUsageDescription: Das lokale Netzwerk wird benötigt, um Trigger von der SPS zu empfangen und Ergebnisse zurückzusenden.
     settings:

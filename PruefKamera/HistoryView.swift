@@ -1,0 +1,103 @@
+import SwiftUI
+
+/// Zeigt den Inhalt des FIFO-Speichers, neueste Prüfung zuerst.
+struct HistoryView: View {
+    @EnvironmentObject private var history: HistoryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmClear = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if history.records.isEmpty {
+                    ContentUnavailableView("Noch keine Prüfungen", systemImage: "tray",
+                                           description: Text("Löse im Prüfmodus einen Trigger aus."))
+                } else {
+                    List(Array(history.records.reversed())) { record in
+                        NavigationLink(value: record) {
+                            HistoryRow(record: record, thumbnailURL: history.thumbnailURL(record))
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("Historie (\(history.records.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: InspectionRecord.self) { record in
+                HistoryDetail(record: record, imageURL: history.imageURL(record))
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fertig") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Leeren", role: .destructive) { confirmClear = true }
+                        .disabled(history.records.isEmpty)
+                }
+            }
+            .confirmationDialog("Historie mit allen Bildern löschen?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Löschen", role: .destructive) { history.clear() }
+            }
+        }
+    }
+}
+
+struct HistoryRow: View {
+    let record: InspectionRecord
+    let thumbnailURL: URL
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if record.hasImage, let image = UIImage(contentsOfFile: thumbnailURL.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 44, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color(.secondarySystemBackground))
+                    .frame(width: 44, height: 60)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.verdict.rawValue)
+                    .font(.headline)
+                    .foregroundStyle(record.verdict.color)
+                Text(record.date, format: .dateTime.day().month().hour().minute().second())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(Int((record.confidence * 100).rounded())) %")
+                    .font(.callout.monospacedDigit())
+                Text("\(record.durationMs) ms · \(record.source)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct HistoryDetail: View {
+    let record: InspectionRecord
+    let imageURL: URL
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let image = UIImage(contentsOfFile: imageURL.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                ContentUnavailableView("Kein Bild gespeichert", systemImage: "photo")
+            }
+            ResultBanner(record: record)
+                .padding(.horizontal)
+            Text(record.date, format: .dateTime.day().month().year().hour().minute().second())
+                .foregroundStyle(.secondary)
+        }
+        .navigationTitle(record.verdict.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
