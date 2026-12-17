@@ -9,73 +9,6 @@ struct SampleInfo: Codable, Identifiable, Hashable {
     let created: Date
 }
 
-/// Merkmalsvektoren eines Bildes: Index 0 = ganze ROI, danach die Rasterfelder zeilenweise.
-typealias PrintSet = [VNFeaturePrintObservation]
-
-/// Ergebnis der Klassifizierung.
-struct Classification {
-    let verdict: Verdict
-    /// 0,5 … 1,0: 50 % = genau auf der Schwelle, 100 % = weit davon entfernt.
-    let confidence: Double
-    /// Anomalie-Wert: wie stark das auffälligste Feld von den iO-Teilen abweicht (1 ≈ typische iO-Streuung).
-    let score: Double
-    let threshold: Double
-    /// Auffälligstes Rasterfeld (0 … grid²−1), nil wenn die ganze ROI am auffälligsten war.
-    let worstTile: Int?
-}
-
-/// Wie gut sich die angelernten Teile trennen lassen (Kreuzvalidierung: jedes Teil wird
-/// gegen die übrigen geprüft).
-struct LearnQuality {
-    let correct: Int
-    let total: Int
-    let ioMax: Double
-    let nioMin: Double?
-    let threshold: Double
-
-    var separated: Bool { nioMin.map { $0 > ioMax } ?? true }
-}
-
-/// Aus den angelernten Teilen berechnete Grundlage für die Prüfung.
-struct Calibration {
-    let ioReference: [PrintSet]
-    /// Typische Streuung der iO-Teile je Feld, zum Normieren der Abstände.
-    let spread: [Double]
-    let threshold: Double
-    let quality: LearnQuality
-}
-
-/// Erzeugt Merkmalsvektoren (Feature Prints) mit Apples Vision-Framework.
-enum FeaturePrinter {
-    static func make(_ image: CGImage) throws -> VNFeaturePrintObservation {
-        let request = VNGenerateImageFeaturePrintRequest()
-        request.imageCropAndScaleOption = .scaleFill
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try handler.perform([request])
-        guard let observation = request.results?.first else {
-            throw AppError(message: "Bildmerkmale konnten nicht berechnet werden.")
-        }
-        return observation
-    }
-
-    /// Ganze ROI plus grid × grid Felder.
-    static func makeSet(_ image: CGImage, grid: Int) throws -> PrintSet {
-        var prints = [try make(image)]
-        guard grid > 1 else { return prints }
-        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        for row in 0..<grid {
-            for col in 0..<grid {
-                let rect = Classifier.tileRect(row: row, col: col, grid: grid, in: bounds).integral
-                guard let tile = image.cropping(to: rect) else {
-                    throw AppError(message: "Bildfeld konnte nicht ausgeschnitten werden.")
-                }
-                prints.append(try make(tile))
-            }
-        }
-        return prints
-    }
-}
-
 /// Lernt direkt am Gerät. Die Prüfung ist eine Anomalie-Erkennung:
 /// Jedes Feld des Prüfbildes wird mit demselben Feld aller iO-Teile verglichen.
 /// Weicht ein Feld stärker ab als die Schwelle, ist das Teil niO.
@@ -83,7 +16,7 @@ enum FeaturePrinter {
 @MainActor
 final class Classifier: ObservableObject {
     /// Raster der Felder (3 → 3 × 3).
-    nonisolated static let grid = 3
+    nonisolated static let grid = AnomalyEngine.grid
 
     @Published private(set) var samples: [SampleInfo] = []
     @Published private(set) var calibration: Calibration?
@@ -226,112 +159,17 @@ final class Classifier: ObservableObject {
         }
     }
 
-    // MARK: Rechnen
+    // MARK: Rechnen (Logik in Core/Engine.swift)
 
     nonisolated static func tileRect(row: Int, col: Int, grid: Int, in base: CGRect) -> CGRect {
-        let w = base.width / CGFloat(grid)
-        let h = base.height / CGFloat(grid)
-        return CGRect(x: base.minX + CGFloat(col) * w, y: base.minY + CGFloat(row) * h, width: w, height: h)
+        AnomalyEngine.tileRect(row: row, col: col, grid: grid, in: base)
     }
 
     nonisolated static func calibrate(io: [PrintSet], nio: [PrintSet], tolerance: Double) throws -> Calibration {
-        let fields = io[0].count
-
-        // Streuung je Feld: mittlerer Abstand jedes iO-Teils zu seinem nächsten iO-Nachbarn.
-        var spread = [Double](repeating: 0, count: fields)
-        for t in 0..<fields {
-            var total = 0.0
-            for i in io.indices {
-                var best = Double.infinity
-                for j in io.indices where j != i {
-                    let d = try distance(io[i][t], io[j][t])
-                    best = min(best, d)
-                }
-                total += best
-            }
-            spread[t] = max(total / Double(io.count), 1e-4)
-        }
-
-        // Kreuzvalidierung: jedes iO-Teil gegen die übrigen iO-Teile, jedes niO-Teil gegen alle iO-Teile.
-        var ioScores: [Double] = []
-        for i in io.indices {
-            var others = io
-            others.remove(at: i)
-            ioScores.append(try score(io[i], reference: others, spread: spread).score)
-        }
-        var nioScores: [Double] = []
-        for sample in nio {
-            nioScores.append(try score(sample, reference: io, spread: spread).score)
-        }
-
-        let ioMax = ioScores.max() ?? 1
-        let threshold: Double
-        if nioScores.isEmpty {
-            threshold = ioMax * max(tolerance, 1.0)
-        } else {
-            threshold = bestThreshold(io: ioScores, nio: nioScores)
-        }
-        let correct = ioScores.filter { $0 <= threshold }.count + nioScores.filter { $0 > threshold }.count
-        let quality = LearnQuality(correct: correct, total: ioScores.count + nioScores.count,
-                                   ioMax: ioMax, nioMin: nioScores.min(), threshold: threshold)
-        return Calibration(ioReference: io, spread: spread, threshold: threshold, quality: quality)
-    }
-
-    /// Schwelle mit den wenigsten Fehlern; bei gleicher Fehlerzahl die mit dem größten Abstand zu allen Werten.
-    nonisolated private static func bestThreshold(io: [Double], nio: [Double]) -> Double {
-        let all = (io + nio).sorted()
-        var candidates: [Double] = []
-        for k in 0..<(all.count - 1) {
-            candidates.append((all[k] + all[k + 1]) / 2)
-        }
-        candidates.append((all.last ?? 1) * 1.05)
-
-        var best = candidates[0]
-        var bestErrors = Int.max
-        var bestGap = -Double.infinity
-        for c in candidates {
-            let errors = io.filter { $0 > c }.count + nio.filter { $0 <= c }.count
-            let gap = all.map { abs($0 - c) }.min() ?? 0
-            if errors < bestErrors || (errors == bestErrors && gap > bestGap) {
-                best = c
-                bestErrors = errors
-                bestGap = gap
-            }
-        }
-        return best
-    }
-
-    nonisolated static func score(_ query: PrintSet, reference: [PrintSet], spread: [Double]) throws -> (score: Double, worst: Int) {
-        var worstScore = 0.0
-        var worst = 0
-        for t in query.indices {
-            var nearest = Double.infinity
-            for ref in reference {
-                let d = try distance(query[t], ref[t])
-                nearest = min(nearest, d)
-            }
-            let normalized = nearest / spread[t]
-            if normalized > worstScore {
-                worstScore = normalized
-                worst = t
-            }
-        }
-        return (worstScore, worst)
+        try AnomalyEngine.calibrate(io: io, nio: nio, tolerance: tolerance)
     }
 
     nonisolated static func classify(_ query: PrintSet, calibration: Calibration) throws -> Classification {
-        let (value, worst) = try score(query, reference: calibration.ioReference, spread: calibration.spread)
-        let threshold = calibration.threshold
-        let verdict: Verdict = value <= threshold ? .io : .nio
-        let margin = abs(value - threshold) / max(threshold, 1e-6)
-        let confidence = 0.5 + 0.5 * min(1, margin / 0.5)
-        return Classification(verdict: verdict, confidence: confidence, score: value, threshold: threshold,
-                              worstTile: worst == 0 ? nil : worst - 1)
-    }
-
-    nonisolated private static func distance(_ a: VNFeaturePrintObservation, _ b: VNFeaturePrintObservation) throws -> Double {
-        var d = Float(0)
-        try a.computeDistance(&d, to: b)
-        return Double(d)
+        try AnomalyEngine.classify(query, calibration: calibration)
     }
 }

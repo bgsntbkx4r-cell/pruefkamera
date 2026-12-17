@@ -125,30 +125,17 @@ final class Trainer: ObservableObject {
 
         do {
             let (newReport, compiledTemp) = try await Task.detached(priority: .userInitiated) { () async throws -> (TrainingReport, URL) in
-                let parameters = MLImageClassifier.ModelParameters(
-                    validation: .split(strategy: .automatic),
-                    maxIterations: 50,
-                    augmentation: options,
-                    algorithm: .transferLearning(featureExtractor: .scenePrint(revision: 2), classifier: .logisticRegressor)
-                )
-                let classifier = try MLImageClassifier(trainingData: .filesByLabel(files), parameters: parameters)
-
-                try? FileManager.default.removeItem(at: raw)
-                try classifier.write(to: raw, metadata: nil)
-                let compiled = try await MLModel.compileModel(at: raw)
-
-                let training = classifier.trainingMetrics
-                let validation = classifier.validationMetrics
+                let trained = try await ClassifierEngine.train(files: files, augmentation: options, rawURL: raw)
                 let report = TrainingReport(
                     date: Date(),
-                    trainingAccuracy: training.isValid ? 1 - training.classificationError : nil,
-                    validationAccuracy: validation.isValid ? 1 - validation.classificationError : nil,
+                    trainingAccuracy: trained.trainingAccuracy,
+                    validationAccuracy: trained.validationAccuracy,
                     ioCount: ioCount,
                     nioCount: nioCount,
                     seconds: Date().timeIntervalSince(start),
                     augmentations: names
                 )
-                return (report, compiled)
+                return (report, trained.compiledURL)
             }.value
 
             try? FileManager.default.removeItem(at: compiledURL)
@@ -164,19 +151,6 @@ final class Trainer: ObservableObject {
     }
 
     nonisolated static func classify(_ image: CGImage, model: VNCoreMLModel) throws -> Classification {
-        let request = VNCoreMLRequest(model: model)
-        request.imageCropAndScaleOption = .scaleFill
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try handler.perform([request])
-        guard
-            let observations = request.results as? [VNClassificationObservation],
-            let top = observations.max(by: { $0.confidence < $1.confidence }),
-            let verdict = Verdict(rawValue: top.identifier)
-        else {
-            throw AppError(message: "Das Modell hat kein Ergebnis geliefert.")
-        }
-        let nioProbability = Double(observations.first { $0.identifier == Verdict.nio.rawValue }?.confidence ?? 0)
-        return Classification(verdict: verdict, confidence: Double(top.confidence),
-                              score: nioProbability, threshold: 0.5, worstTile: nil)
+        try ClassifierEngine.classify(image, model: model)
     }
 }

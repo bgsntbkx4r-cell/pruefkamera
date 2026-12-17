@@ -1,0 +1,62 @@
+name: Vergleichstest MVTec AD
+
+# Läuft nur auf Knopfdruck (Actions → „Vergleichstest MVTec AD“ → Run workflow).
+# Lädt MVTec AD (ca. 5 GB, CC BY-NC-SA 4.0, nur nicht-kommerziell) herunter und prüft
+# dieselbe Logik wie die App (PruefKamera/Core) auf einem Cloud-Mac.
+on:
+  workflow_dispatch:
+    inputs:
+      categories:
+        description: "Kategorien, kommagetrennt, oder all"
+        default: "all"
+      shots:
+        description: "Anzahl iO-Trainingsbilder für Anomalie (0 = alle)"
+        default: "20,0"
+      folds:
+        description: "Kreuzvalidierung Klassifizierung (Anzahl Teile)"
+        default: "3"
+      classifier:
+        description: "Klassifizierung mittesten (true/false)"
+        default: "true"
+
+jobs:
+  benchmark:
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: MVTec AD herunterladen und prüfen
+        run: |
+          df -h .
+          mkdir -p "$RUNNER_TEMP/mvtec"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/mvtec.tar.xz" \
+            https://mvtec-datasets.com/datasets/mvtec_anomaly_detection/mvtec_anomaly_detection.tar.xz
+          echo "cf4313b13603bec67abb49ca959488f7eedce2a9f7795ec54446c649ac98cd3d  $RUNNER_TEMP/mvtec.tar.xz" | shasum -a 256 -c
+          tar -xf "$RUNNER_TEMP/mvtec.tar.xz" -C "$RUNNER_TEMP/mvtec"
+          rm "$RUNNER_TEMP/mvtec.tar.xz"
+          ls "$RUNNER_TEMP/mvtec"
+          df -h .
+
+      - name: Benchmark bauen
+        run: swift build -c release --product mvtec-benchmark
+
+      - name: Benchmark ausführen
+        run: |
+          EXTRA=""
+          if [ "${{ github.event.inputs.classifier }}" = "false" ]; then EXTRA="--no-classifier"; fi
+          .build/release/mvtec-benchmark \
+            --data "$RUNNER_TEMP/mvtec" \
+            --out benchmark-results \
+            --categories "${{ github.event.inputs.categories }}" \
+            --shots "${{ github.event.inputs.shots }}" \
+            --folds "${{ github.event.inputs.folds }}" \
+            $EXTRA
+          cat benchmark-results/ergebnis.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Ergebnis hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mvtec-ergebnis
+          path: benchmark-results

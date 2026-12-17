@@ -2,18 +2,8 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// Ergebnis einer Prüfung.
-enum Verdict: String, Codable, Hashable, CaseIterable {
-    case io = "iO"
-    case nio = "niO"
-
+extension Verdict {
     var color: Color { self == .io ? .green : .red }
-}
-
-/// Fehler mit verständlicher Meldung für die Anzeige.
-struct AppError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
 }
 
 /// Einstellungen, gespeichert in UserDefaults. Die Views nutzen dieselben Schlüssel über @AppStorage.

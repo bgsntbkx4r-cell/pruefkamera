@@ -1,0 +1,338 @@
+// Vergleichstest der PrüfKamera-Werkzeuge auf dem öffentlichen Datensatz MVTec AD.
+//
+// MVTec AD: Bergmann et al., „The MVTec Anomaly Detection Dataset“, IJCV 2021 / CVPR 2019.
+// Lizenz CC BY-NC-SA 4.0, nur nicht-kommerzielle Nutzung. Der Datensatz wird nicht im Repo gespeichert.
+//
+// Aufruf:
+//   swift run -c release mvtec-benchmark --data <mvtec-Ordner> --out <Ergebnis-Ordner>
+//        [--categories bottle,screw] [--shots 20,0] [--folds 3] [--no-classifier] [--no-augmentation]
+//   --shots: Anzahl iO-Trainingsbilder für „Anomalie“; 0 = alle Trainingsbilder.
+
+import CoreGraphics
+import CreateML
+import Foundation
+import ImageIO
+import PruefCore
+import Vision
+
+// MARK: - Argumente
+
+struct Options {
+    var data = URL(fileURLWithPath: "mvtec")
+    var out = URL(fileURLWithPath: "results")
+    var categories: [String] = [
+        "bottle", "cable", "capsule", "carpet", "grid", "hazelnut", "leather", "metal_nut",
+        "pill", "screw", "tile", "toothbrush", "transistor", "wood", "zipper",
+    ]
+    var shots: [Int] = [20, 0]
+    var folds = 3
+    var classifier = true
+    var augmentation = true
+
+    static func parse() -> Options {
+        var o = Options()
+        var args = Array(CommandLine.arguments.dropFirst())
+        while !args.isEmpty {
+            let key = args.removeFirst()
+            func value() -> String { args.isEmpty ? "" : args.removeFirst() }
+            switch key {
+            case "--data": o.data = URL(fileURLWithPath: value())
+            case "--out": o.out = URL(fileURLWithPath: value())
+            case "--categories":
+                let v = value()
+                if !v.isEmpty && v != "all" { o.categories = v.split(separator: ",").map(String.init) }
+            case "--shots": o.shots = value().split(separator: ",").compactMap { Int($0) }
+            case "--folds": o.folds = max(2, Int(value()) ?? 3)
+            case "--no-classifier": o.classifier = false
+            case "--no-augmentation": o.augmentation = false
+            default: print("Unbekannte Option: \(key)")
+            }
+        }
+        return o
+    }
+}
+
+// MARK: - Hilfsfunktionen
+
+func log(_ text: String) {
+    let stamp = ISO8601DateFormatter().string(from: Date())
+    print("[\(stamp)] \(text)")
+    fflush(stdout)
+}
+
+func loadImage(_ url: URL) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)
+}
+
+func pngFiles(in dir: URL) -> [URL] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    return files.filter { $0.pathExtension.lowercased() == "png" }.sorted { $0.path < $1.path }
+}
+
+/// Fläche unter der ROC-Kurve (Mann-Whitney): Wahrscheinlichkeit, dass ein Fehlerteil
+/// einen höheren Wert bekommt als ein Gutteil. 1,0 = perfekte Trennung, 0,5 = Zufall.
+func auroc(defect: [Double], good: [Double]) -> Double {
+    guard !defect.isEmpty, !good.isEmpty else { return .nan }
+    var wins = 0.0
+    for d in defect {
+        for g in good {
+            if d > g { wins += 1 } else if d == g { wins += 0.5 }
+        }
+    }
+    return wins / Double(defect.count * good.count)
+}
+
+/// Gleichmäßig verteilte Auswahl (reproduzierbar, ohne Zufall).
+func evenlySpaced<T>(_ items: [T], count: Int) -> [T] {
+    guard count > 0, count < items.count else { return items }
+    return (0..<count).map { items[$0 * items.count / count] }
+}
+
+/// Merkmalsvektoren parallel berechnen.
+func printSets(for urls: [URL]) throws -> [PrintSet] {
+    var results = [PrintSet?](repeating: nil, count: urls.count)
+    var firstError: Error?
+    let lock = NSLock()
+    DispatchQueue.concurrentPerform(iterations: urls.count) { i in
+        do {
+            guard let image = loadImage(urls[i]) else {
+                throw AppError(message: "Bild nicht lesbar: \(urls[i].path)")
+            }
+            let set = try FeaturePrinter.makeSet(image)
+            lock.lock(); results[i] = set; lock.unlock()
+        } catch {
+            lock.lock(); if firstError == nil { firstError = error }; lock.unlock()
+        }
+    }
+    if let firstError { throw firstError }
+    return results.map { $0! }
+}
+
+// MARK: - Ergebnisse
+
+struct AnomalyResult: Codable {
+    let shots: Int
+    let auroc: Double
+    /// Genauigkeit mit der Standard-Schwelle der App (nur iO angelernt, Toleranz 1,2).
+    let accuracyDefaultThreshold: Double
+}
+
+struct ClassifierResult: Codable {
+    let folds: Int
+    let auroc: Double
+    let accuracy: Double
+    let validationAccuracyMean: Double?
+}
+
+struct CategoryResult: Codable {
+    let category: String
+    let trainGood: Int
+    let testGood: Int
+    let testDefect: Int
+    var anomaly: [AnomalyResult] = []
+    var classifier: ClassifierResult?
+    var seconds: Double = 0
+}
+
+// MARK: - Anomalie
+
+func runAnomaly(trainPrints: [PrintSet], testPrints: [PrintSet], testIsDefect: [Bool], shots: Int) throws -> AnomalyResult {
+    let selected = shots == 0 ? trainPrints : evenlySpaced(trainPrints, count: shots)
+    let calibration = try AnomalyEngine.calibrate(io: selected, nio: [], tolerance: 1.2)
+    var good: [Double] = []
+    var defect: [Double] = []
+    var correct = 0
+    for (i, query) in testPrints.enumerated() {
+        let result = try AnomalyEngine.classify(query, calibration: calibration)
+        if testIsDefect[i] { defect.append(result.score) } else { good.append(result.score) }
+        if (result.verdict == .nio) == testIsDefect[i] { correct += 1 }
+    }
+    return AnomalyResult(shots: selected.count,
+                         auroc: auroc(defect: defect, good: good),
+                         accuracyDefaultThreshold: Double(correct) / Double(testPrints.count))
+}
+
+// MARK: - Klassifizierung
+
+/// Kreuzvalidierung: Die Testbilder werden in k Teile geteilt (getrennt nach iO/niO).
+/// Trainiert wird mit 20 iO-Trainingsbildern plus den Testbildern der übrigen Teile,
+/// geprüft auf dem zurückgehaltenen Teil. Dafür braucht das Training echte Fehlerbilder.
+func runClassifier(trainGood: [URL], testURLs: [URL], testIsDefect: [Bool], folds: Int,
+                   augmentation: MLImageClassifier.ImageAugmentationOptions, workDir: URL) async throws -> ClassifierResult {
+    let goodIdx = testURLs.indices.filter { !testIsDefect[$0] }
+    let defectIdx = testURLs.indices.filter { testIsDefect[$0] }
+    func fold(of index: Int) -> Int {
+        if let p = goodIdx.firstIndex(of: index) { return p % folds }
+        return (defectIdx.firstIndex(of: index) ?? 0) % folds
+    }
+    let baseGood = evenlySpaced(trainGood, count: 20)
+
+    var good: [Double] = []
+    var defect: [Double] = []
+    var correct = 0
+    var validations: [Double] = []
+
+    for f in 0..<folds {
+        let trainIdx = testURLs.indices.filter { fold(of: $0) != f }
+        let testIdx = testURLs.indices.filter { fold(of: $0) == f }
+        let files: [String: [URL]] = [
+            Verdict.io.rawValue: baseGood + trainIdx.filter { !testIsDefect[$0] }.map { testURLs[$0] },
+            Verdict.nio.rawValue: trainIdx.filter { testIsDefect[$0] }.map { testURLs[$0] },
+        ]
+        let raw = workDir.appendingPathComponent("fold\(f).mlmodel")
+        let trained = try await ClassifierEngine.train(files: files, augmentation: augmentation, rawURL: raw)
+        if let v = trained.validationAccuracy { validations.append(v) }
+
+        for i in testIdx {
+            guard let image = loadImage(testURLs[i]) else { continue }
+            let result = try ClassifierEngine.classify(image, model: trained.model)
+            if testIsDefect[i] { defect.append(result.score) } else { good.append(result.score) }
+            if (result.verdict == .nio) == testIsDefect[i] { correct += 1 }
+        }
+        try? FileManager.default.removeItem(at: trained.compiledURL)
+        log("  Klassifizierung Teil \(f + 1)/\(folds) fertig")
+    }
+    return ClassifierResult(
+        folds: folds,
+        auroc: auroc(defect: defect, good: good),
+        accuracy: Double(correct) / Double(good.count + defect.count),
+        validationAccuracyMean: validations.isEmpty ? nil : validations.reduce(0, +) / Double(validations.count)
+    )
+}
+
+// MARK: - Bericht
+
+func percent(_ v: Double?) -> String {
+    guard let v, v.isFinite else { return "–" }
+    return String(format: "%.1f %%", v * 100)
+}
+
+func markdown(_ results: [CategoryResult], options: Options, augmentationNames: [String], totalSeconds: Double) -> String {
+    let shotLabels = options.shots.map { $0 == 0 ? "alle" : "\($0)" }
+    var md = "# Vergleichstest MVTec AD\n\n"
+    md += "Erstellt am \(ISO8601DateFormatter().string(from: Date())), Laufzeit \(Int(totalSeconds / 60)) min.\n\n"
+    md += "**Kennzahl:** Bild-AUROC, also die Wahrscheinlichkeit, dass ein Fehlerteil einen höheren Fehlerwert bekommt als ein Gutteil (100 % = perfekt, 50 % = Zufall). Das ist die Standardkennzahl, mit der auch PatchCore bewertet wird.\n\n"
+    var header = "| Kategorie | iO-Train | Test iO/niO |"
+    var line = "|---|---:|---:|"
+    for s in shotLabels {
+        header += " Anomalie AUROC (\(s) iO) | Anomalie Genauigkeit (\(s) iO) |"
+        line += "---:|---:|"
+    }
+    if options.classifier {
+        header += " Klassifizierung AUROC | Klassifizierung Genauigkeit |"
+        line += "---:|---:|"
+    }
+    md += header + "\n" + line + "\n"
+
+    for r in results {
+        var row = "| \(r.category) | \(r.trainGood) | \(r.testGood)/\(r.testDefect) |"
+        for a in r.anomaly { row += " \(percent(a.auroc)) | \(percent(a.accuracyDefaultThreshold)) |" }
+        if options.classifier { row += " \(percent(r.classifier?.auroc)) | \(percent(r.classifier?.accuracy)) |" }
+        md += row + "\n"
+    }
+
+    func mean(_ values: [Double]) -> Double? {
+        let v = values.filter(\.isFinite)
+        return v.isEmpty ? nil : v.reduce(0, +) / Double(v.count)
+    }
+    var avg = "| **Mittelwert** | | |"
+    for k in options.shots.indices {
+        avg += " **\(percent(mean(results.compactMap { $0.anomaly.indices.contains(k) ? $0.anomaly[k].auroc : nil })))** |"
+        avg += " \(percent(mean(results.compactMap { $0.anomaly.indices.contains(k) ? $0.anomaly[k].accuracyDefaultThreshold : nil }))) |"
+    }
+    if options.classifier {
+        avg += " **\(percent(mean(results.compactMap { $0.classifier?.auroc })))** |"
+        avg += " \(percent(mean(results.compactMap { $0.classifier?.accuracy }))) |"
+    }
+    md += avg + "\n\n"
+
+    md += "**Referenz PatchCore** (WideResNet-50, ganzer Trainingssatz, offizielles Repository amazon-science/patchcore-inspection): Bild-AUROC im Mittel **99,2 %**, Ensemble 99,6 %.\n\n"
+    md += "**Hinweise zum Vergleich:**\n"
+    md += "- *Anomalie* lernt nur aus iO-Bildern, genau wie PatchCore, und ist deshalb direkt vergleichbar. „Genauigkeit“ nutzt die Standard-Schwelle der App ohne niO-Teile (größte iO-Abweichung × 1,2).\n"
+    md += "- *Klassifizierung* braucht Fehlerbilder im Training. Gemessen wird per \(options.folds)-facher Kreuzvalidierung auf den Testbildern: 20 iO-Trainingsbilder plus die übrigen Testteile, geprüft auf dem zurückgehaltenen Teil. Weil dieselben Fehlerarten im Training vorkommen, ist das Ergebnis nicht direkt mit PatchCore vergleichbar. Augmentation: \(augmentationNames.isEmpty ? "keine" : augmentationNames.joined(separator: ", ")).\n"
+    md += "- Bewertet wird das ganze Bild ohne ROI. Gerechnet wurde auf einem Cloud-Mac. Auf dem iPhone können die Werte leicht abweichen.\n"
+    md += "- Datensatz: MVTec AD (Bergmann et al.), CC BY-NC-SA 4.0, nur nicht-kommerzielle Nutzung.\n"
+    return md
+}
+
+// MARK: - Ablauf
+
+@main
+struct Benchmark {
+    static func main() async {
+        let options = Options.parse()
+        let start = Date()
+        try? FileManager.default.createDirectory(at: options.out, withIntermediateDirectories: true)
+        let workDir = FileManager.default.temporaryDirectory.appendingPathComponent("pruefkamera-benchmark")
+        try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+
+        var augmentation: MLImageClassifier.ImageAugmentationOptions = []
+        var augmentationNames: [String] = []
+        if options.augmentation {
+            augmentation = [.exposure, .blur, .noise, .crop, .rotation]
+            augmentationNames = ["Helligkeit", "Unschärfe", "Rauschen", "Ausschnitt", "Drehung"]
+        }
+
+        var results: [CategoryResult] = []
+        for category in options.categories {
+            let catStart = Date()
+            let base = options.data.appendingPathComponent(category)
+            let trainGood = pngFiles(in: base.appendingPathComponent("train/good"))
+            let testRoot = base.appendingPathComponent("test")
+            let defectTypes = ((try? FileManager.default.contentsOfDirectory(atPath: testRoot.path)) ?? []).sorted()
+            var testURLs: [URL] = []
+            var testIsDefect: [Bool] = []
+            for type in defectTypes {
+                for url in pngFiles(in: testRoot.appendingPathComponent(type)) {
+                    testURLs.append(url)
+                    testIsDefect.append(type != "good")
+                }
+            }
+            guard !trainGood.isEmpty, !testURLs.isEmpty else {
+                log("\(category): keine Bilder gefunden, übersprungen")
+                continue
+            }
+            log("\(category): \(trainGood.count) Trainingsbilder, \(testURLs.count) Testbilder")
+
+            var result = CategoryResult(category: category, trainGood: trainGood.count,
+                                        testGood: testIsDefect.filter { !$0 }.count,
+                                        testDefect: testIsDefect.filter { $0 }.count)
+            do {
+                let trainPrints = try printSets(for: trainGood)
+                let testPrints = try printSets(for: testURLs)
+                log("  Merkmale berechnet")
+                for shots in options.shots {
+                    let a = try runAnomaly(trainPrints: trainPrints, testPrints: testPrints,
+                                           testIsDefect: testIsDefect, shots: shots)
+                    result.anomaly.append(a)
+                    log("  Anomalie (\(a.shots) iO): AUROC \(percent(a.auroc)), Genauigkeit \(percent(a.accuracyDefaultThreshold))")
+                }
+                if options.classifier {
+                    let c = try await runClassifier(trainGood: trainGood, testURLs: testURLs, testIsDefect: testIsDefect,
+                                                    folds: options.folds, augmentation: augmentation, workDir: workDir)
+                    result.classifier = c
+                    log("  Klassifizierung: AUROC \(percent(c.auroc)), Genauigkeit \(percent(c.accuracy))")
+                }
+            } catch {
+                log("  Fehler: \(error.localizedDescription)")
+            }
+            result.seconds = Date().timeIntervalSince(catStart)
+            results.append(result)
+
+            // Zwischenstand nach jeder Kategorie schreiben.
+            let total = Date().timeIntervalSince(start)
+            let md = markdown(results, options: options, augmentationNames: augmentationNames, totalSeconds: total)
+            try? md.write(to: options.out.appendingPathComponent("ergebnis.md"), atomically: true, encoding: .utf8)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let json = try? encoder.encode(results) {
+                try? json.write(to: options.out.appendingPathComponent("ergebnis.json"))
+            }
+        }
+        log("Fertig in \(Int(Date().timeIntervalSince(start) / 60)) min")
+        if let md = try? String(contentsOf: options.out.appendingPathComponent("ergebnis.md"), encoding: .utf8) {
+            print(md)
+        }
+    }
+}
