@@ -26,16 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: MVTec AD herunterladen und prüfen
+      - name: MVTec AD von Hugging Face laden und prüfen
+        # Der offizielle MVTec-Server lehnt automatische Downloads ab. Deshalb eine öffentliche Kopie
+        # (gleiche Lizenz CC BY-NC-SA 4.0); geprüft über Prüfsumme bzw. offizielle Bildanzahlen.
         run: |
           df -h .
-          mkdir -p "$RUNNER_TEMP/mvtec"
-          curl -fL --retry 3 -o "$RUNNER_TEMP/mvtec.tar.xz" \
-            https://mvtec-datasets.com/datasets/mvtec_anomaly_detection/mvtec_anomaly_detection.tar.xz
-          echo "cf4313b13603bec67abb49ca959488f7eedce2a9f7795ec54446c649ac98cd3d  $RUNNER_TEMP/mvtec.tar.xz" | shasum -a 256 -c
-          tar -xf "$RUNNER_TEMP/mvtec.tar.xz" -C "$RUNNER_TEMP/mvtec"
-          rm "$RUNNER_TEMP/mvtec.tar.xz"
-          ls "$RUNNER_TEMP/mvtec"
+          python3 -m pip install --quiet --break-system-packages huggingface_hub || python3 -m pip install --quiet huggingface_hub
+          python3 Benchmark/fetch_mvtec.py "$RUNNER_TEMP/mvtec"
           df -h .
 
       - name: Benchmark bauen
