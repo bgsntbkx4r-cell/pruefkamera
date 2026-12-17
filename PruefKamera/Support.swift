@@ -17,6 +17,10 @@ enum AppSettings {
         static let triggerInterval = "triggerInterval"
         static let tool = "tool"
         static let minIOConfidence = "minIOConfidence"
+        static let camera = "camera"
+        static let zoom = "zoom"
+        static let manualFocus = "manualFocus"
+        static let lensPosition = "lensPosition"
     }
 
     static func registerDefaults() {
@@ -34,6 +38,10 @@ enum AppSettings {
             Key.triggerInterval: 1.0,
             Key.tool: InspectionTool.anomaly.rawValue,
             Key.minIOConfidence: 0.5,
+            Key.camera: CameraChoice.wide.rawValue,
+            Key.zoom: 1.0,
+            Key.manualFocus: false,
+            Key.lensPosition: 0.5,
         ])
     }
 
@@ -44,6 +52,12 @@ enum AppSettings {
     static var tolerance: Double { UserDefaults.standard.double(forKey: Key.tolerance) }
     /// iO nur, wenn die Sicherheit für iO mindestens diesen Wert hat (0,5 … 0,99).
     static var minIOConfidence: Double { min(max(UserDefaults.standard.double(forKey: Key.minIOConfidence), 0.5), 0.99) }
+    static var camera: CameraChoice {
+        CameraChoice(rawValue: UserDefaults.standard.string(forKey: Key.camera) ?? "") ?? .wide
+    }
+    static var zoom: Double { max(1, UserDefaults.standard.double(forKey: Key.zoom)) }
+    static var manualFocus: Bool { UserDefaults.standard.bool(forKey: Key.manualFocus) }
+    static var lensPosition: Double { UserDefaults.standard.double(forKey: Key.lensPosition) }
     static var tool: InspectionTool {
         InspectionTool(rawValue: UserDefaults.standard.string(forKey: Key.tool) ?? "") ?? .anomaly
     }

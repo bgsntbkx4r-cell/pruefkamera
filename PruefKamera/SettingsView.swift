@@ -22,6 +22,10 @@ struct SettingsView: View {
     @AppStorage("aug_flip") private var augFlip = false
 
     @AppStorage(AppSettings.Key.minIOConfidence) private var minIOConfidence = 0.5
+    @AppStorage(AppSettings.Key.camera) private var cameraRaw = CameraChoice.wide.rawValue
+    @AppStorage(AppSettings.Key.zoom) private var zoom = 1.0
+    @AppStorage(AppSettings.Key.manualFocus) private var manualFocus = false
+    @AppStorage(AppSettings.Key.lensPosition) private var lensPosition = 0.5
     @State private var confirmReset = false
 
     private var versionText: String {
@@ -62,6 +66,32 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Kamera", selection: $cameraRaw) {
+                        ForEach(camera.availableChoices) { choice in
+                            Text(choice.title).tag(choice.rawValue)
+                        }
+                    }
+                    VStack(alignment: .leading) {
+                        Text("Zoom \(zoom, specifier: "%.1f")×")
+                        Slider(value: $zoom, in: 1...5, step: 0.1)
+                    }
+                    if let cm = camera.minimumFocusCM {
+                        LabeledContent("Kürzester Fokusabstand", value: String(format: "ca. %.0f cm", cm))
+                    }
+                    Toggle("Fokus manuell", isOn: $manualFocus)
+                    if manualFocus {
+                        VStack(alignment: .leading) {
+                            Text("Fokus: nah ← → fern")
+                            Slider(value: $lensPosition, in: 0...1, step: 0.01)
+                        }
+                    }
+                } header: {
+                    Text("Kamera und Optik")
+                } footer: {
+                    Text("Makro nutzt die Ultraweitwinkel-Kamera und schneidet das Bild auf den normalen Bildwinkel zu, so wie die Kamera-App. Damit kommst du nah ans Teil und es bleibt scharf. Zoom ist digital. Nach einem Kamerawechsel bitte die ROI neu einrichten und die Teile neu anlernen.")
+                }
+
+                Section {
                     Toggle("iPhone-Licht", isOn: $torchOn)
                     if torchOn {
                         VStack(alignment: .leading) {
@@ -73,7 +103,7 @@ struct SettingsView: View {
                         camera.setLocked(!camera.isLocked)
                     }
                 } header: {
-                    Text("Kamera")
+                    Text("Licht und Belichtung")
                 } footer: {
                     Text("Richte Teil und Licht ein, warte bis das Bild scharf ist, und fixiere dann. So sehen alle Aufnahmen gleich aus. Nach einem Neustart der App bitte erneut fixieren.")
                 }
@@ -125,6 +155,10 @@ struct SettingsView: View {
                     Button("Fertig") { dismiss() }
                 }
             }
+            .onChange(of: cameraRaw) { _, _ in camera.selectCamera(AppSettings.camera) }
+            .onChange(of: zoom) { _, _ in camera.applyLens() }
+            .onChange(of: manualFocus) { _, _ in camera.applyLens() }
+            .onChange(of: lensPosition) { _, _ in camera.applyLens() }
             .onChange(of: torchOn) { _, _ in camera.setTorch(on: torchOn, level: torchLevel) }
             .onChange(of: torchLevel) { _, _ in camera.setTorch(on: torchOn, level: torchLevel) }
             .onChange(of: fifoMax) { _, _ in history.trim() }

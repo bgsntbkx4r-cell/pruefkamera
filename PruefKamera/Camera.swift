@@ -18,6 +18,14 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     private let videoQueue = DispatchQueue(label: "de.pruefkamera.video")
     private let output = AVCaptureVideoDataOutput()
     private var device: AVCaptureDevice?
+    private var currentChoice: CameraChoice = .wide
+    /// Spiegel von isLocked für die sessionQueue.
+    private var isLockedFlag = false
+
+    @Published private(set) var activeChoice: CameraChoice = .wide
+    @Published private(set) var availableChoices: [CameraChoice] = [.wide]
+    /// Kürzester Fokusabstand der aktiven Kamera in cm.
+    @Published private(set) var minimumFocusCM: Double?
     private let ciContext = CIContext()
 
     private let lock = NSLock()
@@ -49,44 +57,114 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     private func configureAndRun() {
         sessionQueue.async { [weak self] in
             guard let self else { return }
-
-            if self.session.inputs.isEmpty {
-                self.session.beginConfiguration()
-                if self.session.canSetSessionPreset(.hd1920x1080) {
-                    self.session.sessionPreset = .hd1920x1080
-                }
-                guard
-                    let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
-                    let input = try? AVCaptureDeviceInput(device: device),
-                    self.session.canAddInput(input)
-                else {
-                    self.session.commitConfiguration()
-                    self.setStatus("Kamera nicht verfügbar.")
-                    return
-                }
-                self.session.addInput(input)
-
-                self.output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-                self.output.alwaysDiscardsLateVideoFrames = true
-                self.output.setSampleBufferDelegate(self, queue: self.videoQueue)
-                if self.session.canAddOutput(self.output) {
-                    self.session.addOutput(self.output)
-                }
-                // Hochformat, passend zur Anzeige.
-                if let connection = self.output.connection(with: .video),
-                   connection.isVideoRotationAngleSupported(90) {
-                    connection.videoRotationAngle = 90
-                }
-                self.session.commitConfiguration()
-                self.device = device
-            }
-
+            self.configureLocked(choice: AppSettings.camera)
             if !self.session.isRunning {
                 self.session.startRunning()
             }
             DispatchQueue.main.async { self.isRunning = self.session.isRunning }
             self.setStatus("Kamera läuft")
             self.applyTorchLocked(on: AppSettings.torchOn, level: AppSettings.torchLevel)
+        }
+    }
+
+    /// Wechselt die Kamera (z. B. auf Makro). Fixierte Belichtung wird dabei aufgehoben.
+    func selectCamera(_ choice: CameraChoice) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.configureLocked(choice: choice)
+            self.applyTorchLocked(on: AppSettings.torchOn, level: AppSettings.torchLevel)
+        }
+    }
+
+    /// Muss auf der sessionQueue laufen.
+    private func configureLocked(choice: CameraChoice) {
+        let available = CameraChoice.available()
+        let choice = available.contains(choice) ? choice : .wide
+        guard let device = AVCaptureDevice.default(choice.deviceType, for: .video, position: .back)
+                ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        else {
+            setStatus("Kamera nicht verfügbar.")
+            return
+        }
+        if self.device?.uniqueID == device.uniqueID, currentChoice == choice, !session.inputs.isEmpty {
+            applyLensLocked()
+            return
+        }
+
+        session.beginConfiguration()
+        for input in session.inputs {
+            session.removeInput(input)
+        }
+        // Für Makro höher auflösen, weil anschließend digital ausgeschnitten wird.
+        let preset: AVCaptureSession.Preset = choice == .macro ? .hd4K3840x2160 : .hd1920x1080
+        if session.canSetSessionPreset(preset) {
+            session.sessionPreset = preset
+        } else if session.canSetSessionPreset(.hd1920x1080) {
+            session.sessionPreset = .hd1920x1080
+        }
+        guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
+            session.commitConfiguration()
+            setStatus("Kamera konnte nicht gewechselt werden.")
+            return
+        }
+        session.addInput(input)
+
+        if !session.outputs.contains(output) {
+            output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            output.alwaysDiscardsLateVideoFrames = true
+            output.setSampleBufferDelegate(self, queue: videoQueue)
+            if session.canAddOutput(output) {
+                session.addOutput(output)
+            }
+        }
+        // Hochformat, passend zur Anzeige.
+        if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
+        }
+        session.commitConfiguration()
+
+        self.device = device
+        currentChoice = choice
+        isLockedFlag = false
+        applyLensLocked()
+
+        let minFocus = device.minimumFocusDistance
+        let choices = available
+        DispatchQueue.main.async {
+            self.isLocked = false
+            self.activeChoice = choice
+            self.availableChoices = choices
+            self.minimumFocusCM = minFocus > 0 ? Double(minFocus) / 10 : nil
+        }
+    }
+
+    // MARK: Zoom und Fokus
+
+    /// Übernimmt Zoom und manuellen Fokus aus den Einstellungen.
+    func applyLens() {
+        sessionQueue.async { [weak self] in self?.applyLensLocked() }
+    }
+
+    /// Muss auf der sessionQueue laufen.
+    private func applyLensLocked() {
+        guard let device else { return }
+        do {
+            try device.lockForConfiguration()
+            // Makro: Ultraweitwinkel (0,5×) auf 1×-Bildwinkel ausschneiden, wie die Kamera-App.
+            let base: CGFloat = currentChoice == .macro ? 2.0 : 1.0
+            let wanted = base * CGFloat(AppSettings.zoom)
+            let maxZoom = min(device.activeFormat.videoMaxZoomFactor, 15)
+            device.videoZoomFactor = min(max(wanted, 1), maxZoom)
+
+            if AppSettings.manualFocus, device.isLockingFocusWithCustomLensPositionSupported {
+                device.setFocusModeLocked(lensPosition: Float(min(max(AppSettings.lensPosition, 0), 1)),
+                                          completionHandler: nil)
+            } else if !isLockedFlag, device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            device.unlockForConfiguration()
+        } catch {
+            setStatus("Zoom/Fokus konnte nicht eingestellt werden.")
         }
     }
 
@@ -150,6 +228,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
                     }
                 }
                 device.unlockForConfiguration()
+                self.isLockedFlag = locked
                 DispatchQueue.main.async { self.isLocked = locked }
             } catch {
                 self.setStatus("Kamera-Einstellung fehlgeschlagen: \(error.localizedDescription)")
@@ -180,6 +259,44 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         } catch {
             setStatus("Licht konnte nicht geschaltet werden.")
         }
+    }
+}
+
+/// Wählbare Kameras des iPhones (Rückseite).
+enum CameraChoice: String, CaseIterable, Identifiable {
+    case wide
+    case ultraWide
+    case telephoto
+    case macro
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .wide: return "Weitwinkel (1×)"
+        case .ultraWide: return "Ultraweitwinkel (0,5×)"
+        case .telephoto: return "Tele"
+        case .macro: return "Makro (Nahaufnahme)"
+        }
+    }
+
+    var deviceType: AVCaptureDevice.DeviceType {
+        switch self {
+        case .wide: return .builtInWideAngleCamera
+        case .ultraWide, .macro: return .builtInUltraWideCamera
+        case .telephoto: return .builtInTelephotoCamera
+        }
+    }
+
+    /// Kameras, die dieses iPhone hat.
+    static func available() -> [CameraChoice] {
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
+            mediaType: .video,
+            position: .back
+        )
+        let types = Set(discovery.devices.map(\.deviceType))
+        return allCases.filter { types.contains($0.deviceType) }
     }
 }
 
