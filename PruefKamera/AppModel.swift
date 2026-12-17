@@ -27,14 +27,16 @@ final class AppModel: ObservableObject {
     let classifier: Classifier
     let history: HistoryStore
     let roi: ROIStore
+    let trainer: Trainer
 
     private static let statsKey = "stats"
 
-    init(camera: CameraModel, classifier: Classifier, history: HistoryStore, roi: ROIStore) {
+    init(camera: CameraModel, classifier: Classifier, history: HistoryStore, roi: ROIStore, trainer: Trainer) {
         self.camera = camera
         self.classifier = classifier
         self.history = history
         self.roi = roi
+        self.trainer = trainer
         if let data = UserDefaults.standard.data(forKey: Self.statsKey),
            let stored = try? JSONDecoder().decode(Stats.self, from: data) {
             stats = stored
@@ -56,9 +58,18 @@ final class AppModel: ObservableObject {
             error = "Kein Kamerabild erhalten."
             return nil
         }
-        guard let calibration = classifier.calibration else {
+        let tool = AppSettings.tool
+        let calibration = classifier.calibration
+        let trainedModel = trainer.model
+        switch tool {
+        case .anomaly where calibration == nil:
             error = classifier.calibrationMessage ?? "Bitte zuerst Teile anlernen."
             return nil
+        case .classifier where trainedModel == nil:
+            error = "Bitte zuerst im Modus „Anlernen“ das Modell trainieren."
+            return nil
+        default:
+            break
         }
         let roiConfig = roi.config
         let reference = roi.reference
@@ -69,9 +80,13 @@ final class AppModel: ObservableObject {
                 // Teil im Suchbereich nicht gefunden → niO, ohne Klassifizierung.
                 guard roiResult.found else {
                     let notFound = Classification(verdict: .nio, confidence: 1, score: .infinity,
-                                                  threshold: calibration.threshold, worstTile: nil)
+                                                  threshold: calibration?.threshold ?? 0.5, worstTile: nil)
                     return (notFound, roiResult)
                 }
+                if tool == .classifier, let trainedModel {
+                    return (try Trainer.classify(roiResult.image, model: trainedModel), roiResult)
+                }
+                guard let calibration else { throw AppError(message: "Nicht angelernt.") }
                 let prints = try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid)
                 let result = try Classifier.classify(prints, calibration: calibration)
                 return (result, roiResult)
@@ -156,6 +171,13 @@ final class AppModel: ObservableObject {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    // MARK: Training
+
+    func train() async {
+        stopAuto()
+        await trainer.train(files: classifier.trainingFiles())
     }
 
     // MARK: ROI

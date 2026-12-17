@@ -13,6 +13,14 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.saveImages) private var saveImages = true
     @AppStorage(AppSettings.Key.tolerance) private var tolerance = 1.2
 
+    @AppStorage(AppSettings.Key.tool) private var toolRaw = InspectionTool.anomaly.rawValue
+    @AppStorage("aug_exposure") private var augExposure = true
+    @AppStorage("aug_blur") private var augBlur = true
+    @AppStorage("aug_noise") private var augNoise = true
+    @AppStorage("aug_crop") private var augCrop = true
+    @AppStorage("aug_rotation") private var augRotation = true
+    @AppStorage("aug_flip") private var augFlip = false
+
     @State private var confirmReset = false
 
     private var versionText: String {
@@ -25,6 +33,33 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("Werkzeug", selection: $toolRaw) {
+                        ForEach(InspectionTool.allCases) { tool in
+                            Text(tool.title).tag(tool.rawValue)
+                        }
+                    }
+                } header: {
+                    Text("Prüfwerkzeug")
+                } footer: {
+                    Text("Anomalie: lernt, wie iO aussieht, und meldet jede Abweichung. Dafür reichen iO-Teile, und es findet auch unbekannte Fehler. Klassifizierung: trainiert ein Modell auf iO und niO. Das ist trennschärfer bei bekannten Fehlern, braucht aber genug niO-Beispiele und ein Training.")
+                }
+
+                if toolRaw == InspectionTool.classifier.rawValue {
+                    Section {
+                        Toggle("Helligkeit", isOn: $augExposure)
+                        Toggle("Unschärfe", isOn: $augBlur)
+                        Toggle("Rauschen", isOn: $augNoise)
+                        Toggle("Ausschnitt / Verschiebung", isOn: $augCrop)
+                        Toggle("Drehung", isOn: $augRotation)
+                        Toggle("Spiegelung", isOn: $augFlip)
+                    } header: {
+                        Text("Training: Datenaugmentation")
+                    } footer: {
+                        Text("Beim Training wird jedes Bild künstlich verändert. So lernt das Modell, dass z. B. Helligkeit egal ist und nur der Fehler zählt. Jede Option verlängert das Training. Spiegelung nur einschalten, wenn das Teil symmetrisch ist. Danach neu trainieren.")
+                    }
+                }
+
                 Section {
                     Toggle("iPhone-Licht", isOn: $torchOn)
                     if torchOn {

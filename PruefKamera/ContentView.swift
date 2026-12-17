@@ -8,6 +8,7 @@ struct ContentView: View {
     @EnvironmentObject private var history: HistoryStore
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var roi: ROIStore
+    @EnvironmentObject private var trainer: Trainer
 
     enum Mode: String, CaseIterable, Identifiable {
         case inspect = "Prüfen"
@@ -84,6 +85,7 @@ struct ContentView: View {
                     .environmentObject(classifier)
                     .environmentObject(history)
                     .environmentObject(roi)
+                    .environmentObject(trainer)
                     .environmentObject(model)
             }
         }
@@ -236,6 +238,72 @@ struct StatBox: View {
 
 // MARK: - Anlernen
 
+/// Training des Klassifikators und sein Ergebnis.
+struct TrainingRow: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var trainer: Trainer
+    @EnvironmentObject private var classifier: Classifier
+
+    private var outdated: Bool {
+        guard let report = trainer.report else { return false }
+        return classifier.samples.contains { $0.created > report.date }
+            || classifier.samples.count < report.ioCount + report.nioCount
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if trainer.isTraining {
+                    ProgressView()
+                    Text("Training läuft … das kann eine bis einige Minuten dauern.")
+                        .font(.callout)
+                } else if let report = trainer.report, trainer.hasModel {
+                    Image(systemName: outdated ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                        .foregroundStyle(outdated ? .orange : .green)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(accuracyText(report)).font(.callout.bold())
+                        Text(detail(report)).font(.caption).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                    Text("Noch kein Modell trainiert.").font(.callout)
+                }
+                Spacer()
+            }
+
+            Button {
+                Task { await model.train() }
+            } label: {
+                Label(trainer.hasModel ? "Neu trainieren" : "Modell trainieren", systemImage: "brain")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(trainer.isTraining || model.isBusy)
+
+            if let message = trainer.message {
+                Text(message).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func accuracyText(_ r: TrainingReport) -> String {
+        var parts: [String] = []
+        if let t = r.trainingAccuracy { parts.append("Training \(Int((t * 100).rounded())) %") }
+        if let v = r.validationAccuracy { parts.append("Validierung \(Int((v * 100).rounded())) %") }
+        return parts.isEmpty ? "Modell trainiert" : parts.joined(separator: " · ")
+    }
+
+    private func detail(_ r: TrainingReport) -> String {
+        var text = "\(r.ioCount) iO / \(r.nioCount) niO · \(Int(r.seconds.rounded())) s"
+        if !r.augmentations.isEmpty { text += " · " + r.augmentations.joined(separator: ", ") }
+        if r.validationAccuracy == nil { text += " · zu wenige Bilder für eine Validierung" }
+        if outdated { text += " · Bilder geändert, bitte neu trainieren" }
+        return text
+    }
+}
+
 /// Zeigt, wie gut sich die angelernten Teile trennen lassen.
 struct QualityRow: View {
     @EnvironmentObject private var classifier: Classifier
@@ -288,6 +356,7 @@ struct QualityRow: View {
 struct TeachPanel: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var classifier: Classifier
+    @AppStorage(AppSettings.Key.tool) private var toolRaw = InspectionTool.anomaly.rawValue
     @State private var confirmDeleteAll = false
 
     var body: some View {
@@ -297,7 +366,11 @@ struct TeachPanel: View {
                 teachButton(.nio)
             }
 
-            QualityRow()
+            if toolRaw == InspectionTool.classifier.rawValue {
+                TrainingRow()
+            } else {
+                QualityRow()
+            }
 
             HStack {
                 Text("Angelernt: \(classifier.count(.io)) iO · \(classifier.count(.nio)) niO")

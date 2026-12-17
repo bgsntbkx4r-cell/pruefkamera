@@ -25,9 +25,15 @@ enum AppSettings {
         static let torchLevel = "torchLevel"
         static let tolerance = "toleranceV2"
         static let triggerInterval = "triggerInterval"
+        static let tool = "tool"
     }
 
     static func registerDefaults() {
+        var augmentationDefaults: [String: Any] = [:]
+        for augmentation in Augmentation.allCases {
+            augmentationDefaults[augmentation.settingsKey] = augmentation.defaultOn
+        }
+        UserDefaults.standard.register(defaults: augmentationDefaults)
         UserDefaults.standard.register(defaults: [
             Key.fifoMax: 200,
             Key.saveImages: true,
@@ -35,6 +41,7 @@ enum AppSettings {
             Key.torchLevel: 0.5,
             Key.tolerance: 1.2,
             Key.triggerInterval: 1.0,
+            Key.tool: InspectionTool.anomaly.rawValue,
         ])
     }
 
@@ -43,6 +50,9 @@ enum AppSettings {
     static var torchOn: Bool { UserDefaults.standard.bool(forKey: Key.torchOn) }
     static var torchLevel: Double { UserDefaults.standard.double(forKey: Key.torchLevel) }
     static var tolerance: Double { UserDefaults.standard.double(forKey: Key.tolerance) }
+    static var tool: InspectionTool {
+        InspectionTool(rawValue: UserDefaults.standard.string(forKey: Key.tool) ?? "") ?? .anomaly
+    }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }
 

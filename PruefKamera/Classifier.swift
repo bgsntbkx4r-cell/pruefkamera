@@ -110,6 +110,23 @@ final class Classifier: ObservableObject {
         directory.appendingPathComponent("\(sample.id.uuidString).jpg")
     }
 
+    /// ROI-Ausschnitt in guter Qualität für das Training (ab Version 0.5).
+    func trainingImageURL(_ sample: SampleInfo) -> URL {
+        directory.appendingPathComponent("\(sample.id.uuidString)_train.jpg")
+    }
+
+    /// Trainingsbilder je Klasse; Teile ohne Trainingsbild (aus 0.4) werden übersprungen.
+    func trainingFiles() -> [String: [URL]] {
+        var files: [String: [URL]] = [Verdict.io.rawValue: [], Verdict.nio.rawValue: []]
+        for sample in samples {
+            let url = trainingImageURL(sample)
+            if FileManager.default.fileExists(atPath: url.path) {
+                files[sample.label.rawValue, default: []].append(url)
+            }
+        }
+        return files
+    }
+
     private func printURL(_ id: UUID) -> URL {
         directory.appendingPathComponent("\(id.uuidString).prints")
     }
@@ -120,6 +137,9 @@ final class Classifier: ObservableObject {
         try data.write(to: printURL(info.id))
         if let jpeg = JPEG.data(from: image, maxSide: 240) {
             try? jpeg.write(to: thumbnailURL(info))
+        }
+        if let jpeg = JPEG.data(from: image, maxSide: 800, quality: 0.9) {
+            try? jpeg.write(to: trainingImageURL(info))
         }
         samples.append(info)
         prints[info.id] = set
@@ -146,6 +166,7 @@ final class Classifier: ObservableObject {
     private func removeFiles(_ sample: SampleInfo) {
         try? FileManager.default.removeItem(at: printURL(sample.id))
         try? FileManager.default.removeItem(at: thumbnailURL(sample))
+        try? FileManager.default.removeItem(at: trainingImageURL(sample))
     }
 
     /// Berechnet Streuung, Schwelle und Lernqualität neu (im Hintergrund).
