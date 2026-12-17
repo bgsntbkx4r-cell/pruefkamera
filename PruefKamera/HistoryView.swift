@@ -89,6 +89,12 @@ struct HistoryDetail: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
+                    .overlay {
+                        if let rect = record.roiRect, image.size.height > 0 {
+                            ROIOverlay(rect: .constant(rect), color: record.verdict.color, editable: false,
+                                       aspect: image.size.width / image.size.height)
+                        }
+                    }
             } else {
                 ContentUnavailableView("Kein Bild gespeichert", systemImage: "photo")
             }
@@ -96,6 +102,11 @@ struct HistoryDetail: View {
                 .padding(.horizontal)
             Text(record.date, format: .dateTime.day().month().year().hour().minute().second())
                 .foregroundStyle(.secondary)
+            if let score = record.matchScore {
+                Text("Positionssuche: Übereinstimmung \(AppModel.percent(score))")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
         .navigationTitle(record.verdict.rawValue)
         .navigationBarTitleDisplayMode(.inline)

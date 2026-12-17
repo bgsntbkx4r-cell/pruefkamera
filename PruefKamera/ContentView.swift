@@ -7,10 +7,12 @@ struct ContentView: View {
     @EnvironmentObject private var classifier: Classifier
     @EnvironmentObject private var history: HistoryStore
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var roi: ROIStore
 
     enum Mode: String, CaseIterable, Identifiable {
         case inspect = "Prüfen"
         case teach = "Anlernen"
+        case roi = "ROI"
         var id: String { rawValue }
     }
 
@@ -30,6 +32,7 @@ struct ContentView: View {
 
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
+                    roiLayer
                     if camera.isLocked {
                         Label("Belichtung fixiert", systemImage: "lock.fill")
                             .font(.caption)
@@ -50,6 +53,7 @@ struct ContentView: View {
                     switch mode {
                     case .inspect: InspectPanel()
                     case .teach: TeachPanel()
+                    case .roi: ROIPanel()
                     }
                 }
                 .padding()
@@ -79,6 +83,7 @@ struct ContentView: View {
                     .environmentObject(camera)
                     .environmentObject(classifier)
                     .environmentObject(history)
+                    .environmentObject(roi)
                     .environmentObject(model)
             }
         }
@@ -90,6 +95,27 @@ struct ContentView: View {
         .onChange(of: mode) { _, _ in
             model.info = nil
             model.error = nil
+        }
+    }
+}
+
+extension ContentView {
+    /// ROI über dem Live-Bild: im Modus „ROI“ bearbeitbar, beim Prüfen die zuletzt gefundene Position.
+    @ViewBuilder
+    var roiLayer: some View {
+        if roi.config.enabled {
+            switch mode {
+            case .roi:
+                ROIOverlay(rect: $roi.config.rect, color: .yellow, editable: true)
+            case .inspect:
+                if let found = model.lastROI, let verdict = model.lastRecord?.verdict {
+                    ROIOverlay(rect: .constant(found), color: verdict.color, editable: false)
+                } else {
+                    ROIOverlay(rect: .constant(roi.config.rect), color: .yellow, editable: false)
+                }
+            case .teach:
+                ROIOverlay(rect: .constant(roi.config.rect), color: .yellow, editable: false)
+            }
         }
     }
 }

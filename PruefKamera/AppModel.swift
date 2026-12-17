@@ -16,6 +16,8 @@ struct Stats: Codable {
 final class AppModel: ObservableObject {
     @Published private(set) var lastRecord: InspectionRecord?
     @Published private(set) var lastImage: UIImage?
+    /// ROI der letzten Prüfung, nach der Nachführung (für die Anzeige im Live-Bild).
+    @Published private(set) var lastROI: CGRect?
     @Published private(set) var isBusy = false
     @Published var info: String?
     @Published var error: String?
@@ -24,13 +26,15 @@ final class AppModel: ObservableObject {
     let camera: CameraModel
     let classifier: Classifier
     let history: HistoryStore
+    let roi: ROIStore
 
     private static let statsKey = "stats"
 
-    init(camera: CameraModel, classifier: Classifier, history: HistoryStore) {
+    init(camera: CameraModel, classifier: Classifier, history: HistoryStore, roi: ROIStore) {
         self.camera = camera
         self.classifier = classifier
         self.history = history
+        self.roi = roi
         if let data = UserDefaults.standard.data(forKey: Self.statsKey),
            let stored = try? JSONDecoder().decode(Stats.self, from: data) {
             stats = stored
@@ -54,11 +58,19 @@ final class AppModel: ObservableObject {
         }
         let samples = classifier.snapshot()
         let tolerance = AppSettings.tolerance
+        let roiConfig = roi.config
+        let reference = roi.reference
 
         do {
-            let result = try await Task.detached(priority: .userInitiated) {
-                let featurePrint = try FeaturePrinter.make(image)
-                return try Classifier.classify(featurePrint, samples: samples, tolerance: tolerance)
+            let (result, roiResult) = try await Task.detached(priority: .userInitiated) {
+                let roiResult = ROIProcessor.apply(image, config: roiConfig, reference: reference)
+                // Teil im Suchbereich nicht gefunden → niO, ohne Klassifizierung.
+                guard roiResult.found else {
+                    return (Classification(verdict: .nio, confidence: 1), roiResult)
+                }
+                let featurePrint = try FeaturePrinter.make(roiResult.image)
+                let result = try Classifier.classify(featurePrint, samples: samples, tolerance: tolerance)
+                return (result, roiResult)
             }.value
 
             let durationMs = Int(Date().timeIntervalSince(start) * 1000)
@@ -69,13 +81,20 @@ final class AppModel: ObservableObject {
                 confidence: result.confidence,
                 durationMs: durationMs,
                 source: source,
-                hasImage: AppSettings.saveImages
+                hasImage: AppSettings.saveImages,
+                roiRect: roiResult.rect,
+                matchScore: roiResult.score
             )
             count(result.verdict)
             history.add(record, image: AppSettings.saveImages ? image : nil)
             lastRecord = record
             lastImage = UIImage(cgImage: image)
-            error = nil
+            lastROI = roiResult.rect
+            if roiResult.found {
+                error = nil
+            } else {
+                error = "Teil im Suchbereich nicht gefunden (Übereinstimmung \(AppModel.percent(roiResult.score)))."
+            }
             return record
         } catch {
             self.error = error.localizedDescription
@@ -93,6 +112,7 @@ final class AppModel: ObservableObject {
         stats = Stats()
         lastRecord = nil
         lastImage = nil
+        lastROI = nil
         saveStats()
     }
 
@@ -113,15 +133,44 @@ final class AppModel: ObservableObject {
             error = "Kein Kamerabild erhalten."
             return
         }
+        let roiConfig = roi.config
+        let reference = roi.reference
         do {
-            let featurePrint = try await Task.detached(priority: .userInitiated) {
-                try FeaturePrinter.make(image)
+            let (featurePrint, cropped) = try await Task.detached(priority: .userInitiated) {
+                let roiResult = ROIProcessor.apply(image, config: roiConfig, reference: reference)
+                guard roiResult.found else {
+                    throw AppError(message: "Teil im Suchbereich nicht gefunden (Übereinstimmung \(AppModel.percent(roiResult.score))). Nicht angelernt.")
+                }
+                return (try FeaturePrinter.make(roiResult.image), roiResult.image)
             }.value
-            try classifier.add(label: label, print: featurePrint, image: image)
+            try classifier.add(label: label, print: featurePrint, image: cropped)
             error = nil
             info = "\(label.rawValue)-Teil angelernt (\(classifier.count(label)) insgesamt)."
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    // MARK: ROI
+
+    /// Nimmt das aktuelle Kamerabild als Referenz für die Positionssuche auf.
+    func captureReference() async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+
+        guard let image = await camera.captureFrame() else {
+            error = "Kein Kamerabild erhalten."
+            return
+        }
+        roi.setReference(image)
+        lastROI = nil
+        error = nil
+        info = "Referenzbild gespeichert."
+    }
+
+    nonisolated static func percent(_ value: Double?) -> String {
+        guard let value else { return "–" }
+        return "\(Int((value * 100).rounded())) %"
     }
 }

@@ -6,9 +6,10 @@ Die erste Ausbaustufe ist eine reine Klassifizierung in **iO** und **niO**, die 
 ## Plan
 
 1. **Bauweg ohne Mac** ✓: Ein Mac in der Cloud (GitHub Actions) baut die App als `.ipa`-Datei. Auf dem Windows-PC wird sie mit einer kostenlosen Apple-ID installiert.
-2. **Prüf-App** *(aktueller Stand)*: Live-Bild, Anlernen von iO- und niO-Teilen am iPhone, Prüfmodus mit Ergebnis und Statistik, einstellbarer FIFO-Speicher für Bilder, Ergebnisse und Historie sowie ein simulierter Trigger.
+2. **Prüf-App** *(aktueller Stand)*: Live-Bild, Anlernen von iO- und niO-Teilen am iPhone, Prüfmodus mit Ergebnis und Statistik, einstellbarer FIFO-Speicher für Bilder, Ergebnisse und Historie, ein simulierter Trigger sowie eine ROI mit Positionsnachführung.
 3. **SPS-Anbindung (Beckhoff)**: Trigger und Ergebnis über das Netzwerk, dazu REST zum Testen und Einrichtung für den Dauerbetrieb.
 4. **Praxistest**: Trefferquote, Reaktionszeit und Beleuchtung an der Anlage prüfen.
+5. **Vergleichstest**: Die Klassifizierung mit dem öffentlichen Datensatz MVTec AD bewerten und mit PatchCore vergleichen. Der Datensatz steht unter CC BY-NC-SA 4.0 und darf nur nicht-kommerziell genutzt werden, also nur zur internen Bewertung.
 
 ## App auf das iPhone bringen (Windows, kostenlos)
 
@@ -33,13 +34,15 @@ Bei jeder neuen Version gehst du so vor:
 ## Bedienung
 
 1. **Einrichten:** iPhone fest montieren, Teil unter die Kamera legen. Unter ⚙︎ Einstellungen bei Bedarf das iPhone-Licht einschalten, warten bis das Bild scharf ist, dann **Belichtung und Fokus fixieren**.
-2. **Anlernen:** Modus „Anlernen“ wählen. Für jedes Teil auf **Als iO anlernen** oder **Als niO anlernen** tippen. Etwa 5 Teile je Klasse sind ein guter Anfang. Lernst du nur iO-Teile an, gilt alles deutlich Abweichende als niO (Empfindlichkeit über „Toleranz“ einstellbar).
-3. **Prüfen:** Modus „Prüfen“ wählen und **Trigger simulieren** antippen. Ergebnis, Sicherheit und Dauer erscheinen groß, darunter die Statistik.
-4. **Historie:** Über das Uhr-Symbol oben links. Die Größe des FIFO-Speichers stellst du in den Einstellungen ein.
+2. **ROI (optional):** Modus „ROI“ wählen, „ROI verwenden“ einschalten, den gelben Rahmen um den Prüfbereich ziehen (Rahmen verschieben, runder Griff = Größe) und mit einem iO-Teil in Normallage **Referenzbild aufnehmen**. Mit „Position nachführen“ sucht die App das Teil bei jeder Prüfung im Suchbereich und schiebt den Rahmen mit. Das funktioniert bei Verschiebung, noch nicht bei Drehung. Wird das Teil nicht gefunden, lautet das Ergebnis niO.
+3. **Anlernen:** Modus „Anlernen“ wählen. Für jedes Teil auf **Als iO anlernen** oder **Als niO anlernen** tippen. Etwa 5 Teile je Klasse sind ein guter Anfang. Lernst du nur iO-Teile an, gilt alles deutlich Abweichende als niO (Empfindlichkeit über „Toleranz“ einstellbar).
+4. **Prüfen:** Modus „Prüfen“ wählen und **Trigger simulieren** antippen. Ergebnis, Sicherheit und Dauer erscheinen groß, darunter die Statistik.
+5. **Historie:** Über das Uhr-Symbol oben links. Die Größe des FIFO-Speichers stellst du in den Einstellungen ein.
 
 ## Technik
 
 - SwiftUI-App für iOS 17 und neuer, getestet wird auf einem iPhone 16 Pro.
 - Das Xcode-Projekt wird mit [XcodeGen](https://github.com/yonaskolb/XcodeGen) aus `project.yml` erzeugt. Deshalb liegt keine `.xcodeproj`-Datei im Repo.
 - Klassifizierung: Apples Vision-Framework berechnet für jedes Bild einen Merkmalsvektor (Feature Print). Ein neues Bild bekommt die Klasse der ähnlichsten angelernten Bilder (k-nächste Nachbarn, k = 3). Alles läuft auf dem iPhone, ohne Internet.
+- Positionsnachführung: normierte Kreuzkorrelation (NCC) der Referenz-ROI im verkleinerten Graustufenbild innerhalb des Suchbereichs.
 - Der Build läuft über `.github/workflows/build.yml` bei jedem Push auf `main`.

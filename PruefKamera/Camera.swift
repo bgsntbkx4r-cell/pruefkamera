@@ -6,6 +6,9 @@ import UIKit
 /// Verwaltet die Kamera: Live-Bild, Aufnahme eines frischen Einzelbildes,
 /// Fixieren von Belichtung/Fokus/Weißabgleich und das iPhone-Licht.
 final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    /// Breite/Höhe der Kamerabilder im Hochformat (1080 × 1920).
+    static let frameAspect: CGFloat = 9.0 / 16.0
+
     let session = AVCaptureSession()
     @Published var status = "Kamera wird gestartet …"
     @Published var isLocked = false

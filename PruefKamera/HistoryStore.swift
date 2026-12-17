@@ -11,6 +11,10 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     /// Wer die Prüfung ausgelöst hat, z. B. „Simulation“ oder später „SPS“.
     let source: String
     let hasImage: Bool
+    /// Verwendete ROI (normiert) nach der Nachführung, falls eine ROI aktiv war.
+    var roiRect: CGRect? = nil
+    /// Übereinstimmung der Positionssuche (−1…1), falls die Nachführung aktiv war.
+    var matchScore: Double? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.
