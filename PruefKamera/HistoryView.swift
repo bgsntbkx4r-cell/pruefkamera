@@ -94,6 +94,10 @@ struct HistoryDetail: View {
                             ROIOverlay(rect: .constant(rect), color: record.verdict.color, editable: false,
                                        aspect: image.size.width / image.size.height)
                         }
+                        if let defect = record.defectRect, image.size.height > 0 {
+                            ROIOverlay(rect: .constant(defect), color: .red, editable: false,
+                                       aspect: image.size.width / image.size.height)
+                        }
                     }
             } else {
                 ContentUnavailableView("Kein Bild gespeichert", systemImage: "photo")
@@ -102,6 +106,11 @@ struct HistoryDetail: View {
                 .padding(.horizontal)
             Text(record.date, format: .dateTime.day().month().year().hour().minute().second())
                 .foregroundStyle(.secondary)
+            if let score = record.anomalyScore, let threshold = record.threshold {
+                Text(String(format: "Abweichung %.2f · Schwelle %.2f", score, threshold))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             if let score = record.matchScore {
                 Text("Positionssuche: Übereinstimmung \(AppModel.percent(score))")
                     .font(.callout)

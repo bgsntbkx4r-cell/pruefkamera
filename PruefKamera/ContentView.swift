@@ -92,9 +92,10 @@ struct ContentView: View {
             UIApplication.shared.isIdleTimerDisabled = true
             camera.start()
         }
-        .onChange(of: mode) { _, _ in
+        .onChange(of: mode) { _, newMode in
             model.info = nil
             model.error = nil
+            if newMode != .inspect { model.stopAuto() }
         }
     }
 }
@@ -103,6 +104,9 @@ extension ContentView {
     /// ROI über dem Live-Bild: im Modus „ROI“ bearbeitbar, beim Prüfen die zuletzt gefundene Position.
     @ViewBuilder
     var roiLayer: some View {
+        if !roi.config.enabled, mode == .inspect, let defect = model.lastRecord?.defectRect {
+            ROIOverlay(rect: .constant(defect), color: .red, editable: false)
+        }
         if roi.config.enabled {
             switch mode {
             case .roi:
@@ -110,6 +114,9 @@ extension ContentView {
             case .inspect:
                 if let found = model.lastROI, let verdict = model.lastRecord?.verdict {
                     ROIOverlay(rect: .constant(found), color: verdict.color, editable: false)
+                    if let defect = model.lastRecord?.defectRect {
+                        ROIOverlay(rect: .constant(defect), color: .red, editable: false)
+                    }
                 } else {
                     ROIOverlay(rect: .constant(roi.config.rect), color: .yellow, editable: false)
                 }
@@ -124,6 +131,7 @@ extension ContentView {
 
 struct InspectPanel: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(AppSettings.Key.triggerInterval) private var interval = 1.0
 
     var body: some View {
         VStack(spacing: 12) {
@@ -138,16 +146,34 @@ struct InspectPanel: View {
 
             StatsRow(stats: model.stats)
 
-            Button {
-                Task { await model.trigger(source: "Simulation") }
-            } label: {
-                Label("Trigger simulieren", systemImage: "bolt.fill")
-                    .frame(maxWidth: .infinity)
+            HStack(spacing: 10) {
+                Button {
+                    Task { await model.trigger(source: "Simulation") }
+                } label: {
+                    Label("Einmal", systemImage: "bolt.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isBusy || model.autoRunning)
+
+                Button {
+                    if model.autoRunning { model.stopAuto() } else { model.startAuto() }
+                } label: {
+                    Label(model.autoRunning ? "Stopp" : "Intervall",
+                          systemImage: model.autoRunning ? "stop.fill" : "repeat")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(model.autoRunning ? .orange : .blue)
             }
-            .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(model.isBusy)
+
+            Stepper(value: $interval, in: 0.5...60, step: 0.5) {
+                Text("Intervall: \(interval, specifier: "%.1f") s")
+                    .font(.callout)
+            }
         }
+        .onDisappear { model.stopAuto() }
     }
 }
 
@@ -210,6 +236,55 @@ struct StatBox: View {
 
 // MARK: - Anlernen
 
+/// Zeigt, wie gut sich die angelernten Teile trennen lassen.
+struct QualityRow: View {
+    @EnvironmentObject private var classifier: Classifier
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if classifier.isCalibrating {
+                ProgressView()
+                Text("Lernqualität wird berechnet …").font(.callout)
+            } else if let quality = classifier.calibration?.quality {
+                Image(systemName: icon(quality))
+                    .foregroundStyle(color(quality))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Lernqualität: \(quality.correct) von \(quality.total) richtig")
+                        .font(.callout.bold())
+                    Text(detail(quality))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let message = classifier.calibrationMessage {
+                Image(systemName: "info.circle").foregroundStyle(.secondary)
+                Text(message).font(.callout)
+            }
+            Spacer()
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func icon(_ q: LearnQuality) -> String {
+        q.correct == q.total ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
+    }
+
+    private func color(_ q: LearnQuality) -> Color {
+        q.correct == q.total ? .green : .orange
+    }
+
+    private func detail(_ q: LearnQuality) -> String {
+        guard let nioMin = q.nioMin else {
+            return String(format: "Nur iO angelernt · Schwelle %.2f · größte iO-Abweichung %.2f", q.threshold, q.ioMax)
+        }
+        if q.separated {
+            let gap = (nioMin - q.ioMax) / max(q.ioMax, 1e-6) * 100
+            return String(format: "iO und niO sauber getrennt · Abstand %.0f %% · Schwelle %.2f", gap, q.threshold)
+        }
+        return String(format: "iO und niO überlappen (iO bis %.2f, niO ab %.2f). Mehr Teile anlernen, ROI enger setzen oder Licht verbessern.", q.ioMax, nioMin)
+    }
+}
+
 struct TeachPanel: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var classifier: Classifier
@@ -221,6 +296,8 @@ struct TeachPanel: View {
                 teachButton(.io)
                 teachButton(.nio)
             }
+
+            QualityRow()
 
             HStack {
                 Text("Angelernt: \(classifier.count(.io)) iO · \(classifier.count(.nio)) niO")

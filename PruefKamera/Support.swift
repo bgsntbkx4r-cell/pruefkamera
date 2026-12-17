@@ -23,7 +23,8 @@ enum AppSettings {
         static let saveImages = "saveImages"
         static let torchOn = "torchOn"
         static let torchLevel = "torchLevel"
-        static let tolerance = "tolerance"
+        static let tolerance = "toleranceV2"
+        static let triggerInterval = "triggerInterval"
     }
 
     static func registerDefaults() {
@@ -32,7 +33,8 @@ enum AppSettings {
             Key.saveImages: true,
             Key.torchOn: false,
             Key.torchLevel: 0.5,
-            Key.tolerance: 2.0,
+            Key.tolerance: 1.2,
+            Key.triggerInterval: 1.0,
         ])
     }
 
@@ -41,6 +43,7 @@ enum AppSettings {
     static var torchOn: Bool { UserDefaults.standard.bool(forKey: Key.torchOn) }
     static var torchLevel: Double { UserDefaults.standard.double(forKey: Key.torchLevel) }
     static var tolerance: Double { UserDefaults.standard.double(forKey: Key.tolerance) }
+    static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }
 
 /// Ordner im App-Speicher.

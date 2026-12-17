@@ -9,16 +9,43 @@ struct SampleInfo: Codable, Identifiable, Hashable {
     let created: Date
 }
 
-typealias LabeledPrint = (label: Verdict, print: VNFeaturePrintObservation)
+/// Merkmalsvektoren eines Bildes: Index 0 = ganze ROI, danach die Rasterfelder zeilenweise.
+typealias PrintSet = [VNFeaturePrintObservation]
 
 /// Ergebnis der Klassifizierung.
 struct Classification {
     let verdict: Verdict
-    /// 0,5 … 1,0: wie eindeutig die Entscheidung ist.
+    /// 0,5 … 1,0: 50 % = genau auf der Schwelle, 100 % = weit davon entfernt.
     let confidence: Double
+    /// Anomalie-Wert: wie stark das auffälligste Feld von den iO-Teilen abweicht (1 ≈ typische iO-Streuung).
+    let score: Double
+    let threshold: Double
+    /// Auffälligstes Rasterfeld (0 … grid²−1), nil wenn die ganze ROI am auffälligsten war.
+    let worstTile: Int?
 }
 
-/// Erzeugt den Merkmalsvektor (Feature Print) eines Bildes mit Apples Vision-Framework.
+/// Wie gut sich die angelernten Teile trennen lassen (Kreuzvalidierung: jedes Teil wird
+/// gegen die übrigen geprüft).
+struct LearnQuality {
+    let correct: Int
+    let total: Int
+    let ioMax: Double
+    let nioMin: Double?
+    let threshold: Double
+
+    var separated: Bool { nioMin.map { $0 > ioMax } ?? true }
+}
+
+/// Aus den angelernten Teilen berechnete Grundlage für die Prüfung.
+struct Calibration {
+    let ioReference: [PrintSet]
+    /// Typische Streuung der iO-Teile je Feld, zum Normieren der Abstände.
+    let spread: [Double]
+    let threshold: Double
+    let quality: LearnQuality
+}
+
+/// Erzeugt Merkmalsvektoren (Feature Prints) mit Apples Vision-Framework.
 enum FeaturePrinter {
     static func make(_ image: CGImage) throws -> VNFeaturePrintObservation {
         let request = VNGenerateImageFeaturePrintRequest()
@@ -30,21 +57,49 @@ enum FeaturePrinter {
         }
         return observation
     }
+
+    /// Ganze ROI plus grid × grid Felder.
+    static func makeSet(_ image: CGImage, grid: Int) throws -> PrintSet {
+        var prints = [try make(image)]
+        guard grid > 1 else { return prints }
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        for row in 0..<grid {
+            for col in 0..<grid {
+                let rect = Classifier.tileRect(row: row, col: col, grid: grid, in: bounds).integral
+                guard let tile = image.cropping(to: rect) else {
+                    throw AppError(message: "Bildfeld konnte nicht ausgeschnitten werden.")
+                }
+                prints.append(try make(tile))
+            }
+        }
+        return prints
+    }
 }
 
-/// Lernt iO/niO direkt am Gerät: Jedes angelernte Bild wird als Merkmalsvektor gespeichert.
-/// Ein neues Bild bekommt die Klasse der ähnlichsten angelernten Bilder (k-nächste Nachbarn).
-/// Sind nur iO-Bilder angelernt, gilt alles, was deutlich von ihnen abweicht, als niO.
+/// Lernt direkt am Gerät. Die Prüfung ist eine Anomalie-Erkennung:
+/// Jedes Feld des Prüfbildes wird mit demselben Feld aller iO-Teile verglichen.
+/// Weicht ein Feld stärker ab als die Schwelle, ist das Teil niO.
+/// Die Schwelle legen die angelernten niO-Teile fest; ohne niO-Teile gilt die Toleranz.
 @MainActor
 final class Classifier: ObservableObject {
-    @Published private(set) var samples: [SampleInfo] = []
+    /// Raster der Felder (3 → 3 × 3).
+    nonisolated static let grid = 3
 
-    private var prints: [UUID: VNFeaturePrintObservation] = [:]
-    private let directory = Storage.directory("Samples")
+    @Published private(set) var samples: [SampleInfo] = []
+    @Published private(set) var calibration: Calibration?
+    @Published private(set) var calibrationMessage: String?
+    @Published private(set) var isCalibrating = false
+
+    private var prints: [UUID: PrintSet] = [:]
+    private let directory = Storage.directory("SamplesV2")
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
+    private var calibrationTask: Task<Void, Never>?
 
     init() {
+        // Bilder aus Version 0.2/0.3 passen nicht zum neuen Verfahren.
+        try? FileManager.default.removeItem(at: Storage.directory("Samples"))
         load()
+        recalibrate()
     }
 
     func count(_ label: Verdict) -> Int {
@@ -56,38 +111,71 @@ final class Classifier: ObservableObject {
     }
 
     private func printURL(_ id: UUID) -> URL {
-        directory.appendingPathComponent("\(id.uuidString).print")
+        directory.appendingPathComponent("\(id.uuidString).prints")
     }
 
-    func add(label: Verdict, print: VNFeaturePrintObservation, image: CGImage) throws {
+    func add(label: Verdict, prints set: PrintSet, image: CGImage) throws {
         let info = SampleInfo(id: UUID(), label: label, created: Date())
-        let data = try NSKeyedArchiver.archivedData(withRootObject: print, requiringSecureCoding: true)
+        let data = try NSKeyedArchiver.archivedData(withRootObject: set as NSArray, requiringSecureCoding: true)
         try data.write(to: printURL(info.id))
         if let jpeg = JPEG.data(from: image, maxSide: 240) {
             try? jpeg.write(to: thumbnailURL(info))
         }
         samples.append(info)
-        prints[info.id] = print
+        prints[info.id] = set
         saveIndex()
+        recalibrate()
     }
 
     func remove(_ sample: SampleInfo) {
-        try? FileManager.default.removeItem(at: printURL(sample.id))
-        try? FileManager.default.removeItem(at: thumbnailURL(sample))
+        removeFiles(sample)
         samples.removeAll { $0.id == sample.id }
         prints[sample.id] = nil
         saveIndex()
+        recalibrate()
     }
 
     func removeAll() {
-        for sample in samples {
-            remove(sample)
-        }
+        samples.forEach(removeFiles)
+        samples.removeAll()
+        prints.removeAll()
+        saveIndex()
+        recalibrate()
     }
 
-    func snapshot() -> [LabeledPrint] {
-        samples.compactMap { sample in
-            prints[sample.id].map { (label: sample.label, print: $0) }
+    private func removeFiles(_ sample: SampleInfo) {
+        try? FileManager.default.removeItem(at: printURL(sample.id))
+        try? FileManager.default.removeItem(at: thumbnailURL(sample))
+    }
+
+    /// Berechnet Streuung, Schwelle und Lernqualität neu (im Hintergrund).
+    func recalibrate() {
+        calibrationTask?.cancel()
+        let io = samples.filter { $0.label == .io }.compactMap { prints[$0.id] }
+        let nio = samples.filter { $0.label == .nio }.compactMap { prints[$0.id] }
+        let tolerance = AppSettings.tolerance
+
+        guard io.count >= 2 else {
+            calibration = nil
+            isCalibrating = false
+            calibrationMessage = "Mindestens 2 iO-Teile anlernen, besser 10 oder mehr."
+            return
+        }
+        isCalibrating = true
+        calibrationTask = Task { [weak self] in
+            let result: Result<Calibration, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try Classifier.calibrate(io: io, nio: nio, tolerance: tolerance) }
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.isCalibrating = false
+            switch result {
+            case .success(let calibration):
+                self.calibration = calibration
+                self.calibrationMessage = nil
+            case .failure(let error):
+                self.calibration = nil
+                self.calibrationMessage = error.localizedDescription
+            }
         }
     }
 
@@ -108,67 +196,121 @@ final class Classifier: ObservableObject {
         for sample in stored {
             guard
                 let printData = try? Data(contentsOf: printURL(sample.id)),
-                let print = try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: printData)
+                let set = try? NSKeyedUnarchiver.unarchivedArrayOfObjects(ofClass: VNFeaturePrintObservation.self,
+                                                                         from: printData),
+                set.count == 1 + Self.grid * Self.grid
             else { continue }
             samples.append(sample)
-            prints[sample.id] = print
+            prints[sample.id] = set
         }
     }
 
-    // MARK: Klassifizierung
+    // MARK: Rechnen
 
-    nonisolated static func classify(
-        _ featurePrint: VNFeaturePrintObservation,
-        samples: [LabeledPrint],
-        tolerance: Double
-    ) throws -> Classification {
-        let ioPrints = samples.filter { $0.label == .io }.map { $0.print }
-        let nioPrints = samples.filter { $0.label == .nio }.map { $0.print }
+    nonisolated static func tileRect(row: Int, col: Int, grid: Int, in base: CGRect) -> CGRect {
+        let w = base.width / CGFloat(grid)
+        let h = base.height / CGFloat(grid)
+        return CGRect(x: base.minX + CGFloat(col) * w, y: base.minY + CGFloat(row) * h, width: w, height: h)
+    }
 
-        let ioDistances = try ioPrints.map { try distance(featurePrint, $0) }
-        let nioDistances = try nioPrints.map { try distance(featurePrint, $0) }
+    nonisolated static func calibrate(io: [PrintSet], nio: [PrintSet], tolerance: Double) throws -> Calibration {
+        let fields = io[0].count
 
-        // Fall 1: Beide Klassen angelernt → nächste Nachbarn vergleichen.
-        if !ioDistances.isEmpty && !nioDistances.isEmpty {
-            let dIO = nearestMean(ioDistances)
-            let dNIO = nearestMean(nioDistances)
-            let verdict: Verdict = dIO <= dNIO ? .io : .nio
-            let sum = dIO + dNIO
-            let confidence = sum > 0 ? max(dIO, dNIO) / sum : 0.5
-            return Classification(verdict: verdict, confidence: confidence)
-        }
-
-        // Fall 2: Nur iO angelernt → Abweichung von den Gutteilen bewerten.
-        guard ioPrints.count >= 2 else {
-            throw AppError(message: "Bitte zuerst mindestens 2 iO-Teile anlernen (oder je 1 iO- und 1 niO-Teil).")
-        }
-        var nearest: [Double] = []
-        for (i, a) in ioPrints.enumerated() {
-            var best = Double.infinity
-            for (j, b) in ioPrints.enumerated() where i != j {
-                let dist = try distance(a, b)
-                best = min(best, dist)
+        // Streuung je Feld: mittlerer Abstand jedes iO-Teils zu seinem nächsten iO-Nachbarn.
+        var spread = [Double](repeating: 0, count: fields)
+        for t in 0..<fields {
+            var total = 0.0
+            for i in io.indices {
+                var best = Double.infinity
+                for j in io.indices where j != i {
+                    let d = try distance(io[i][t], io[j][t])
+                    best = min(best, d)
+                }
+                total += best
             }
-            nearest.append(best)
+            spread[t] = max(total / Double(io.count), 1e-4)
         }
-        let typicalSpread = nearest.reduce(0, +) / Double(nearest.count)
-        let threshold = max(typicalSpread, 0.0001) * max(tolerance, 1.0)
-        let d = ioDistances.min() ?? .infinity
-        let ratio = d / threshold
-        let verdict: Verdict = d <= threshold ? .io : .nio
-        let confidence = verdict == .io ? max(0.5, 1 - ratio / 2) : min(1, max(0.5, ratio / 2))
-        return Classification(verdict: verdict, confidence: confidence)
+
+        // Kreuzvalidierung: jedes iO-Teil gegen die übrigen iO-Teile, jedes niO-Teil gegen alle iO-Teile.
+        var ioScores: [Double] = []
+        for i in io.indices {
+            var others = io
+            others.remove(at: i)
+            ioScores.append(try score(io[i], reference: others, spread: spread).score)
+        }
+        var nioScores: [Double] = []
+        for sample in nio {
+            nioScores.append(try score(sample, reference: io, spread: spread).score)
+        }
+
+        let ioMax = ioScores.max() ?? 1
+        let threshold: Double
+        if nioScores.isEmpty {
+            threshold = ioMax * max(tolerance, 1.0)
+        } else {
+            threshold = bestThreshold(io: ioScores, nio: nioScores)
+        }
+        let correct = ioScores.filter { $0 <= threshold }.count + nioScores.filter { $0 > threshold }.count
+        let quality = LearnQuality(correct: correct, total: ioScores.count + nioScores.count,
+                                   ioMax: ioMax, nioMin: nioScores.min(), threshold: threshold)
+        return Calibration(ioReference: io, spread: spread, threshold: threshold, quality: quality)
+    }
+
+    /// Schwelle mit den wenigsten Fehlern; bei gleicher Fehlerzahl die mit dem größten Abstand zu allen Werten.
+    nonisolated private static func bestThreshold(io: [Double], nio: [Double]) -> Double {
+        let all = (io + nio).sorted()
+        var candidates: [Double] = []
+        for k in 0..<(all.count - 1) {
+            candidates.append((all[k] + all[k + 1]) / 2)
+        }
+        candidates.append((all.last ?? 1) * 1.05)
+
+        var best = candidates[0]
+        var bestErrors = Int.max
+        var bestGap = -Double.infinity
+        for c in candidates {
+            let errors = io.filter { $0 > c }.count + nio.filter { $0 <= c }.count
+            let gap = all.map { abs($0 - c) }.min() ?? 0
+            if errors < bestErrors || (errors == bestErrors && gap > bestGap) {
+                best = c
+                bestErrors = errors
+                bestGap = gap
+            }
+        }
+        return best
+    }
+
+    nonisolated static func score(_ query: PrintSet, reference: [PrintSet], spread: [Double]) throws -> (score: Double, worst: Int) {
+        var worstScore = 0.0
+        var worst = 0
+        for t in query.indices {
+            var nearest = Double.infinity
+            for ref in reference {
+                let d = try distance(query[t], ref[t])
+                nearest = min(nearest, d)
+            }
+            let normalized = nearest / spread[t]
+            if normalized > worstScore {
+                worstScore = normalized
+                worst = t
+            }
+        }
+        return (worstScore, worst)
+    }
+
+    nonisolated static func classify(_ query: PrintSet, calibration: Calibration) throws -> Classification {
+        let (value, worst) = try score(query, reference: calibration.ioReference, spread: calibration.spread)
+        let threshold = calibration.threshold
+        let verdict: Verdict = value <= threshold ? .io : .nio
+        let margin = abs(value - threshold) / max(threshold, 1e-6)
+        let confidence = 0.5 + 0.5 * min(1, margin / 0.5)
+        return Classification(verdict: verdict, confidence: confidence, score: value, threshold: threshold,
+                              worstTile: worst == 0 ? nil : worst - 1)
     }
 
     nonisolated private static func distance(_ a: VNFeaturePrintObservation, _ b: VNFeaturePrintObservation) throws -> Double {
         var d = Float(0)
         try a.computeDistance(&d, to: b)
         return Double(d)
-    }
-
-    /// Mittelwert der bis zu 3 kleinsten Abstände.
-    nonisolated private static func nearestMean(_ distances: [Double]) -> Double {
-        let nearest = distances.sorted().prefix(3)
-        return nearest.reduce(0, +) / Double(nearest.count)
     }
 }

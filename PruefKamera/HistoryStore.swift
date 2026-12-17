@@ -15,6 +15,11 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var roiRect: CGRect? = nil
     /// Übereinstimmung der Positionssuche (−1…1), falls die Nachführung aktiv war.
     var matchScore: Double? = nil
+    /// Anomalie-Wert und Schwelle der Bewertung.
+    var anomalyScore: Double? = nil
+    var threshold: Double? = nil
+    /// Auffälligster Bereich (normiert) bei niO.
+    var defectRect: CGRect? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

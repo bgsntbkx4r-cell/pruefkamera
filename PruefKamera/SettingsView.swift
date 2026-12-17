@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var camera: CameraModel
     @EnvironmentObject private var history: HistoryStore
+    @EnvironmentObject private var classifier: Classifier
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
@@ -10,7 +11,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.torchLevel) private var torchLevel = 0.5
     @AppStorage(AppSettings.Key.fifoMax) private var fifoMax = 200
     @AppStorage(AppSettings.Key.saveImages) private var saveImages = true
-    @AppStorage(AppSettings.Key.tolerance) private var tolerance = 2.0
+    @AppStorage(AppSettings.Key.tolerance) private var tolerance = 1.2
 
     @State private var confirmReset = false
 
@@ -53,13 +54,13 @@ struct SettingsView: View {
 
                 Section {
                     VStack(alignment: .leading) {
-                        Text("Toleranz \(tolerance, specifier: "%.1f")")
-                        Slider(value: $tolerance, in: 1.0...5.0, step: 0.1)
+                        Text("Toleranz \(tolerance, specifier: "%.2f")")
+                        Slider(value: $tolerance, in: 1.0...3.0, step: 0.05)
                     }
                 } header: {
                     Text("Bewertung")
                 } footer: {
-                    Text("Gilt nur, wenn ausschließlich iO-Teile angelernt sind. Höher bedeutet: mehr Abweichung wird noch als iO akzeptiert.")
+                    Text("Gilt nur, wenn ausschließlich iO-Teile angelernt sind: Schwelle = größte Abweichung der iO-Teile × Toleranz. Sind auch niO-Teile angelernt, legt die App die Schwelle selbst so fest, dass sich iO und niO am besten trennen.")
                 }
 
                 Section("Statistik") {
@@ -80,6 +81,7 @@ struct SettingsView: View {
             .onChange(of: torchOn) { _, _ in camera.setTorch(on: torchOn, level: torchLevel) }
             .onChange(of: torchLevel) { _, _ in camera.setTorch(on: torchOn, level: torchLevel) }
             .onChange(of: fifoMax) { _, _ in history.trim() }
+            .onChange(of: tolerance) { _, _ in classifier.recalibrate() }
             .confirmationDialog("Statistik auf 0 setzen?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Zurücksetzen", role: .destructive) { model.resetStats() }
             }

@@ -35,14 +35,14 @@ Bei jeder neuen Version gehst du so vor:
 
 1. **Einrichten:** iPhone fest montieren, Teil unter die Kamera legen. Unter ⚙︎ Einstellungen bei Bedarf das iPhone-Licht einschalten, warten bis das Bild scharf ist, dann **Belichtung und Fokus fixieren**.
 2. **ROI (optional):** Modus „ROI“ wählen, „ROI verwenden“ einschalten, den gelben Rahmen um den Prüfbereich ziehen (Rahmen verschieben, runder Griff = Größe) und mit einem iO-Teil in Normallage **Referenzbild aufnehmen**. Mit „Position nachführen“ sucht die App das Teil bei jeder Prüfung im Suchbereich und schiebt den Rahmen mit. Das funktioniert bei Verschiebung, noch nicht bei Drehung. Wird das Teil nicht gefunden, lautet das Ergebnis niO.
-3. **Anlernen:** Modus „Anlernen“ wählen. Für jedes Teil auf **Als iO anlernen** oder **Als niO anlernen** tippen. Etwa 5 Teile je Klasse sind ein guter Anfang. Lernst du nur iO-Teile an, gilt alles deutlich Abweichende als niO (Empfindlichkeit über „Toleranz“ einstellbar).
-4. **Prüfen:** Modus „Prüfen“ wählen und **Trigger simulieren** antippen. Ergebnis, Sicherheit und Dauer erscheinen groß, darunter die Statistik.
+3. **Anlernen:** Modus „Anlernen“ wählen. Für jedes Teil auf **Als iO anlernen** oder **Als niO anlernen** tippen. Etwa 10 bis 20 Teile je Klasse sind ein guter Anfang. Die **Lernqualität** zeigt, wie viele der angelernten Teile bei einer Gegenprobe richtig erkannt werden. Lernst du nur iO-Teile an, gilt alles deutlich Abweichende als niO (Empfindlichkeit über „Toleranz“ einstellbar).
+4. **Prüfen:** Modus „Prüfen“ wählen und **Trigger simulieren** antippen. Ergebnis, Sicherheit und Dauer erscheinen groß, darunter die Statistik. „Intervall“ löst automatisch im eingestellten Takt aus (ab 0,5 s). Bei niO wird der auffälligste Bereich rot markiert.
 5. **Historie:** Über das Uhr-Symbol oben links. Die Größe des FIFO-Speichers stellst du in den Einstellungen ein.
 
 ## Technik
 
 - SwiftUI-App für iOS 17 und neuer, getestet wird auf einem iPhone 16 Pro.
 - Das Xcode-Projekt wird mit [XcodeGen](https://github.com/yonaskolb/XcodeGen) aus `project.yml` erzeugt. Deshalb liegt keine `.xcodeproj`-Datei im Repo.
-- Klassifizierung: Apples Vision-Framework berechnet für jedes Bild einen Merkmalsvektor (Feature Print). Ein neues Bild bekommt die Klasse der ähnlichsten angelernten Bilder (k-nächste Nachbarn, k = 3). Alles läuft auf dem iPhone, ohne Internet.
+- Bewertung (ab 0.4): Anomalie-Erkennung nach Bildbereichen. Die ROI wird in 3×3 Felder geteilt. Für die ganze ROI und jedes Feld berechnet Apples Vision-Framework einen Merkmalsvektor (Feature Print). Jedes Feld wird mit demselben Feld aller iO-Teile verglichen und auf die typische iO-Streuung normiert. Das auffälligste Feld bestimmt den Abweichungswert. Die Schwelle legt die App per Kreuzvalidierung so fest, dass sich die angelernten iO- und niO-Teile am besten trennen. Ohne niO-Teile gilt: Schwelle = größte iO-Abweichung × Toleranz. Alles läuft auf dem iPhone, ohne Internet.
 - Positionsnachführung: normierte Kreuzkorrelation (NCC) der Referenz-ROI im verkleinerten Graustufenbild innerhalb des Suchbereichs.
 - Der Build läuft über `.github/workflows/build.yml` bei jedem Push auf `main`.

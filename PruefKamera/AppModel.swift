@@ -56,8 +56,10 @@ final class AppModel: ObservableObject {
             error = "Kein Kamerabild erhalten."
             return nil
         }
-        let samples = classifier.snapshot()
-        let tolerance = AppSettings.tolerance
+        guard let calibration = classifier.calibration else {
+            error = classifier.calibrationMessage ?? "Bitte zuerst Teile anlernen."
+            return nil
+        }
         let roiConfig = roi.config
         let reference = roi.reference
 
@@ -66,10 +68,12 @@ final class AppModel: ObservableObject {
                 let roiResult = ROIProcessor.apply(image, config: roiConfig, reference: reference)
                 // Teil im Suchbereich nicht gefunden → niO, ohne Klassifizierung.
                 guard roiResult.found else {
-                    return (Classification(verdict: .nio, confidence: 1), roiResult)
+                    let notFound = Classification(verdict: .nio, confidence: 1, score: .infinity,
+                                                  threshold: calibration.threshold, worstTile: nil)
+                    return (notFound, roiResult)
                 }
-                let featurePrint = try FeaturePrinter.make(roiResult.image)
-                let result = try Classifier.classify(featurePrint, samples: samples, tolerance: tolerance)
+                let prints = try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid)
+                let result = try Classifier.classify(prints, calibration: calibration)
                 return (result, roiResult)
             }.value
 
@@ -83,7 +87,10 @@ final class AppModel: ObservableObject {
                 source: source,
                 hasImage: AppSettings.saveImages,
                 roiRect: roiResult.rect,
-                matchScore: roiResult.score
+                matchScore: roiResult.score,
+                anomalyScore: result.score.isFinite ? result.score : nil,
+                threshold: result.threshold,
+                defectRect: result.verdict == .nio ? Self.defectRect(tile: result.worstTile, roi: roiResult.rect) : nil
             )
             count(result.verdict)
             history.add(record, image: AppSettings.saveImages ? image : nil)
@@ -136,14 +143,14 @@ final class AppModel: ObservableObject {
         let roiConfig = roi.config
         let reference = roi.reference
         do {
-            let (featurePrint, cropped) = try await Task.detached(priority: .userInitiated) {
+            let (prints, cropped) = try await Task.detached(priority: .userInitiated) {
                 let roiResult = ROIProcessor.apply(image, config: roiConfig, reference: reference)
                 guard roiResult.found else {
                     throw AppError(message: "Teil im Suchbereich nicht gefunden (Übereinstimmung \(AppModel.percent(roiResult.score))). Nicht angelernt.")
                 }
-                return (try FeaturePrinter.make(roiResult.image), roiResult.image)
+                return (try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid), roiResult.image)
             }.value
-            try classifier.add(label: label, print: featurePrint, image: cropped)
+            try classifier.add(label: label, prints: prints, image: cropped)
             error = nil
             info = "\(label.rawValue)-Teil angelernt (\(classifier.count(label)) insgesamt)."
         } catch {
@@ -172,5 +179,39 @@ final class AppModel: ObservableObject {
     nonisolated static func percent(_ value: Double?) -> String {
         guard let value else { return "–" }
         return "\(Int((value * 100).rounded())) %"
+    }
+
+    /// Auffälligstes Rasterfeld als normiertes Rechteck im Gesamtbild.
+    nonisolated static func defectRect(tile: Int?, roi: CGRect?) -> CGRect? {
+        guard let tile else { return nil }
+        let base = roi ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let grid = Classifier.grid
+        return Classifier.tileRect(row: tile / grid, col: tile % grid, grid: grid, in: base)
+    }
+
+    // MARK: Intervall-Trigger
+
+    @Published private(set) var autoRunning = false
+    private var autoTask: Task<Void, Never>?
+
+    /// Löst im eingestellten Intervall aus. Dauert eine Prüfung länger, folgt die nächste sofort.
+    func startAuto() {
+        guard autoTask == nil else { return }
+        autoRunning = true
+        autoTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let start = Date()
+                await self.trigger(source: "Intervall")
+                let wait = max(0.02, AppSettings.triggerInterval - Date().timeIntervalSince(start))
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            }
+        }
+    }
+
+    func stopAuto() {
+        autoTask?.cancel()
+        autoTask = nil
+        autoRunning = false
     }
 }
