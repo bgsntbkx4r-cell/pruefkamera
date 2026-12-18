@@ -217,6 +217,7 @@ final class AppModel: ObservableObject {
 
         var verdict: Verdict = .nio
         var confidence = 1.0
+        var confidenceKnown = false
         var reason: String?
         var llmError: String?
         if !roiResult.found {
@@ -226,10 +227,11 @@ final class AppModel: ObservableObject {
                 let answer = try await LLMClient.inspect(
                     image: jpeg, server: server, model: AppSettings.llmModel, system: AppSettings.llmSystem,
                     prompt: AppSettings.llmMode == .question ? AppSettings.llmQuestion : AppSettings.llmPrompt,
-                    mode: AppSettings.llmMode, yesMeans: AppSettings.llmYesMeans,
+                    mode: AppSettings.llmMode, yesMeans: AppSettings.llmYesMeans, part: AppSettings.llmPart,
                     examples: examples, timeout: AppSettings.llmTimeout)
                 verdict = answer.verdict
-                confidence = max(0.5, answer.confidence)
+                confidenceKnown = answer.confidence != nil
+                confidence = answer.confidence ?? 1
                 reason = answer.reason
             } catch {
                 llmError = error.localizedDescription
@@ -240,7 +242,8 @@ final class AppModel: ObservableObject {
         }
 
         let minIO = AppSettings.minIOConfidence
-        let belowMinimum = verdict == .io && confidence < minIO
+        // Ohne Wahrscheinlichkeit vom Server gilt die iO-Freigabeschwelle nicht.
+        let belowMinimum = confidenceKnown && verdict == .io && confidence < minIO
         if belowMinimum { verdict = .nio }
         let durationMs = Int(Date().timeIntervalSince(start) * 1000)
         let record = InspectionRecord(
@@ -250,7 +253,8 @@ final class AppModel: ObservableObject {
             belowMinimum: belowMinimum ? true : nil, minIOConfidence: minIO,
             tool: InspectionTool.llm.rawValue, featureRect: roiResult.feature,
             roiAngle: abs(roiResult.angle) > 0.001 ? roiResult.angle : nil,
-            llmReason: reason, llmMode: mode, llmError: llmError
+            llmReason: reason, llmMode: mode, llmError: llmError,
+            llmConfidenceKnown: confidenceKnown
         )
         count(verdict)
         history.add(record, image: AppSettings.saveImages ? image : nil)

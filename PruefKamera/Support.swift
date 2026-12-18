@@ -39,6 +39,7 @@ enum AppSettings {
         static let llmMode = "llmMode"
         static let llmQuestion = "llmQuestion"
         static let llmYesMeans = "llmYesMeans"
+        static let llmPart = "llmPart"
     }
 
     static func registerDefaults() {
@@ -77,6 +78,7 @@ enum AppSettings {
             Key.llmMode: LLMClient.Mode.question.rawValue,
             Key.llmQuestion: LLMClient.defaultQuestion,
             Key.llmYesMeans: Verdict.nio.rawValue,
+            Key.llmPart: "",
         ])
     }
 
@@ -121,6 +123,7 @@ enum AppSettings {
         LLMClient.Mode(rawValue: UserDefaults.standard.string(forKey: Key.llmMode) ?? "") ?? .question
     }
     static var llmQuestion: String { UserDefaults.standard.string(forKey: Key.llmQuestion) ?? LLMClient.defaultQuestion }
+    static var llmPart: String { UserDefaults.standard.string(forKey: Key.llmPart) ?? "" }
     static var llmYesMeans: Verdict { Verdict(rawValue: UserDefaults.standard.string(forKey: Key.llmYesMeans) ?? "") ?? .nio }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }

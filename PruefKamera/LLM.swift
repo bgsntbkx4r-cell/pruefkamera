@@ -8,7 +8,8 @@ import UIKit
 /// Antwort des Sprachmodells.
 struct LLMVerdict {
     let verdict: Verdict
-    let confidence: Double
+    /// Wahrscheinlichkeit der Entscheidung laut Modell (aus den Token-Wahrscheinlichkeiten); nil, wenn der Server sie nicht liefert.
+    let confidence: Double?
     let reason: String
     /// Rohtext der Antwort (für Historie und Fehlersuche).
     let raw: String
@@ -42,15 +43,23 @@ enum LLMClient {
     /// Die Schlüssel sind so benannt, dass sie alphabetisch in der gewünschten Reihenfolge stehen:
     /// Das Modell schreibt zuerst, was es sieht („beobachtung“), und entscheidet erst danach.
     /// (Der Body wird mit sortierten Schlüsseln erzeugt; LM Studio erzeugt die Felder in Schema-Reihenfolge.)
-    private static func schema(_ mode: Mode) -> [String: Any] {
-        var properties: [String: Any] = [
-            "beobachtung": ["type": "string"],
-            "sicherheit": ["type": "number"],
-        ]
-        let decision = mode == .instruction ? "ergebnis" : "ja_nein"
+    /// Feldnamen alphabetisch in Arbeitsreihenfolge: erst „bauteil_vorhanden“, dann „beobachtung“,
+    /// zuletzt die Entscheidung. Eine selbst geschätzte Sicherheit fragen wir nicht ab (das Modell rät sie);
+    /// die Sicherheit kommt aus den Token-Wahrscheinlichkeiten.
+    private static func decisionKey(_ mode: Mode) -> String { mode == .instruction ? "ergebnis" : "ja_nein" }
+
+    private static func schema(_ mode: Mode, checkPart: Bool) -> [String: Any] {
+        var properties: [String: Any] = ["beobachtung": ["type": "string"]]
+        var required = ["beobachtung"]
+        if checkPart {
+            properties["bauteil_vorhanden"] = ["type": "string", "enum": ["ja", "nein"]]
+            required.insert("bauteil_vorhanden", at: 0)
+        }
+        let decision = decisionKey(mode)
         properties[decision] = mode == .instruction
             ? ["type": "string", "enum": ["iO", "niO"]]
             : ["type": "string", "enum": ["ja", "nein"]]
+        required.append(decision)
         return [
             "type": "json_schema",
             "json_schema": [
@@ -59,31 +68,31 @@ enum LLMClient {
                 "schema": [
                     "type": "object",
                     "properties": properties,
-                    "required": ["beobachtung", decision, "sicherheit"],
+                    "required": required,
                     "additionalProperties": false,
                 ] as [String: Any],
             ] as [String: Any],
         ]
     }
 
-    private static func formatHint(_ mode: Mode) -> String {
-        switch mode {
-        case .instruction:
-            return """
-            Antworte ausschließlich mit JSON in dieser Reihenfolge: \
-            {"beobachtung": "sachlich, was im Bild zu sehen ist, bezogen auf die Prüfanweisung", \
-            "ergebnis": "iO" oder "niO", "sicherheit": Zahl von 0 bis 1}. \
-            Beschreibe zuerst, was du siehst. Entscheide danach streng nach der Prüfanweisung; \
-            das Ergebnis muss zur Beobachtung passen.
-            """
-        case .question:
-            return """
-            Antworte ausschließlich mit JSON in dieser Reihenfolge: \
-            {"beobachtung": "sachlich, was im Bild zu sehen ist, bezogen auf die Frage", \
-            "ja_nein": "ja" oder "nein", "sicherheit": Zahl von 0 bis 1}. \
-            Beschreibe zuerst, was du siehst, und beantworte dann die Frage; die Antwort muss zur Beobachtung passen.
-            """
+    private static func formatHint(_ mode: Mode, part: String) -> String {
+        var fields: [String] = []
+        var steps: [String] = []
+        if !part.isEmpty {
+            fields.append("\"bauteil_vorhanden\": \"ja\" oder \"nein\"")
+            steps.append("Prüfe zuerst, ob \(part) im Bild zu sehen ist. Wenn nicht, antworte bei bauteil_vorhanden mit \"nein\".")
         }
+        fields.append("\"beobachtung\": \"sachlich, was im Bild zu sehen ist\"")
+        steps.append("Beschreibe dann sachlich, was du siehst.")
+        if mode == .instruction {
+            fields.append("\"ergebnis\": \"iO\" oder \"niO\"")
+            steps.append("Entscheide zuletzt streng nach der Prüfanweisung. Das Ergebnis muss zur Beobachtung passen.")
+        } else {
+            fields.append("\"ja_nein\": \"ja\" oder \"nein\"")
+            steps.append("Beantworte zuletzt die Frage. Die Antwort muss zur Beobachtung passen.")
+        }
+        return "Antworte ausschließlich mit JSON in dieser Reihenfolge: {" + fields.joined(separator: ", ") + "}. "
+            + steps.joined(separator: " ")
     }
 
     /// Basisadresse ohne abschließenden Schrägstrich, mit http:// davor.
@@ -106,8 +115,9 @@ enum LLMClient {
     /// Prüft ein Bild. `examples` leer = Variante „nur Anweisung“.
     /// Bei `mode == .question` ist `prompt` die Ja/Nein-Frage und `yesMeans` das Ergebnis bei „ja“.
     static func inspect(image: Data, server: String, model: String, system: String, prompt: String,
-                        mode: Mode = .instruction, yesMeans: Verdict = .nio,
+                        mode: Mode = .instruction, yesMeans: Verdict = .nio, part: String = "",
                         examples: [LLMExample], timeout: Double) async throws -> LLMVerdict {
+        let part = part.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let base = baseURL(server) else { throw AppError(message: "Serveradresse ungültig.") }
 
         func label(_ v: Verdict) -> String {
@@ -135,10 +145,13 @@ enum LLMClient {
             "max_tokens": 400,
             "stream": false,
             "messages": [
-                ["role": "system", "content": system + "\n\n" + formatHint(mode)],
+                ["role": "system", "content": system + "\n\n" + formatHint(mode, part: part)],
                 ["role": "user", "content": content],
             ],
-            "response_format": schema(mode),
+            "response_format": schema(mode, checkPart: !part.isEmpty),
+            // Token-Wahrscheinlichkeiten, um die Sicherheit der Entscheidung zu berechnen (falls der Server sie liefert).
+            "logprobs": true,
+            "top_logprobs": 3,
         ]
 
         let url = base.appendingPathComponent("v1/chat/completions")
@@ -146,6 +159,8 @@ enum LLMClient {
         if status >= 400 && status < 500 {
             // Ältere Server kennen kein JSON-Schema: ohne erneut versuchen, das Format steht auch im Text.
             body["response_format"] = nil
+            body["logprobs"] = nil
+            body["top_logprobs"] = nil
             (status, data) = try await post(url, body: body, timeout: timeout)
         }
         guard status < 300 else {
@@ -158,11 +173,36 @@ enum LLMClient {
             let message = choices.first?["message"] as? [String: Any],
             let text = message["content"] as? String
         else { throw AppError(message: "Antwort des KI-Servers nicht lesbar.") }
-        return try parse(text, mode: mode, yesMeans: yesMeans)
+        var result = try parse(text, mode: mode, yesMeans: yesMeans, checkPart: !part.isEmpty)
+        if !result.reason.hasPrefix("Teil fehlt"), let p = decisionProbability(choices.first?["logprobs"], key: decisionKey(mode)) {
+            result = LLMVerdict(verdict: result.verdict, confidence: p, reason: result.reason, raw: result.raw)
+        }
+        return result
+    }
+
+    /// Wahrscheinlichkeit des Tokens direkt nach `"<key>": "` aus den Logprobs (OpenAI-Format).
+    static func decisionProbability(_ logprobs: Any?, key: String) -> Double? {
+        guard let lp = logprobs as? [String: Any], let content = lp["content"] as? [[String: Any]] else { return nil }
+        var text = ""
+        var armed = false
+        for entry in content {
+            guard let token = entry["token"] as? String else { continue }
+            if armed {
+                let t = token.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+                if !t.isEmpty, let logprob = (entry["logprob"] as? NSNumber)?.doubleValue {
+                    return exp(logprob)
+                }
+                continue
+            }
+            text += token
+            let compact = text.replacingOccurrences(of: " ", with: "")
+            if compact.hasSuffix("\"\(key)\":\"") || compact.hasSuffix("\"\(key)\":") { armed = true }
+        }
+        return nil
     }
 
     /// Liest das JSON aus der Antwort, auch wenn das Modell Text darum herum schreibt.
-    static func parse(_ text: String, mode: Mode = .instruction, yesMeans: Verdict = .nio) throws -> LLMVerdict {
+    static func parse(_ text: String, mode: Mode = .instruction, yesMeans: Verdict = .nio, checkPart: Bool = false) throws -> LLMVerdict {
         var candidate = text
         if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end {
             candidate = String(text[start...end])
@@ -170,8 +210,9 @@ enum LLMClient {
         if let data = candidate.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let observation = (obj["beobachtung"] as? String) ?? (obj["begruendung"] as? String) ?? ""
-            var conf = (obj["sicherheit"] as? NSNumber)?.doubleValue ?? 0.5
-            if conf > 1 { conf /= 100 }  // falls in Prozent angegeben
+            if checkPart, let present = obj["bauteil_vorhanden"] as? String, present.lowercased().hasPrefix("n") {
+                return LLMVerdict(verdict: .nio, confidence: nil, reason: "Teil fehlt oder falsches Teil: \(observation)", raw: text)
+            }
             let verdict: Verdict
             var reason = observation
             if mode == .question, let answer = obj["ja_nein"] as? String {
@@ -182,7 +223,7 @@ enum LLMClient {
                 let e = (obj["ergebnis"] as? String ?? "").lowercased().replacingOccurrences(of: " ", with: "")
                 verdict = e.hasPrefix("io") ? .io : .nio
             }
-            return LLMVerdict(verdict: verdict, confidence: min(max(conf, 0), 1), reason: reason, raw: text)
+            return LLMVerdict(verdict: verdict, confidence: nil, reason: reason, raw: text)
         }
         throw AppError(message: "KI-Antwort enthält kein lesbares Ergebnis: \(text.prefix(120))")
     }
@@ -231,6 +272,7 @@ struct LLMSettingsSection: View {
     @AppStorage(AppSettings.Key.llmMode) private var modeRaw = LLMClient.Mode.question.rawValue
     @AppStorage(AppSettings.Key.llmQuestion) private var question = LLMClient.defaultQuestion
     @AppStorage(AppSettings.Key.llmYesMeans) private var yesMeansRaw = Verdict.nio.rawValue
+    @AppStorage(AppSettings.Key.llmPart) private var part = ""
 
     @State private var status: String?
     @State private var models: [String] = []
@@ -275,6 +317,10 @@ struct LLMSettingsSection: View {
                     Text("Anwendung beschreiben").font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $system).frame(minHeight: 90)
                 }
+                VStack(alignment: .leading) {
+                    Text("Erwartetes Teil (optional), z. B. „ein Kugelschreiber“").font(.caption).foregroundStyle(.secondary)
+                    TextField("leer = keine Vorab-Prüfung", text: $part)
+                }
                 Picker("Prüfart", selection: $modeRaw) {
                     ForEach(LLMClient.Mode.allCases) { Text($0.title).tag($0.rawValue) }
                 }
@@ -315,7 +361,7 @@ struct LLMSettingsSection: View {
             } header: {
                 Text("KI-Sprachmodell: Prüfung")
             } footer: {
-                Text("Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
+                Text("Erwartetes Teil: Ist es nicht im Bild (leere Unterlage, falsches Teil), ist das Ergebnis immer niO. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
             }
         }
     }

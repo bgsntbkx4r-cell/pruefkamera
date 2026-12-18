@@ -224,6 +224,9 @@ extension ResultBanner {
     static func detail(_ record: InspectionRecord) -> String {
         let confidence = Int((record.confidence * 100).rounded())
         if let reason = record.llmReason, !reason.isEmpty {
+            if record.llmConfidenceKnown == false {
+                return "\(reason) · \(record.durationMs) ms"
+            }
             return "\(reason) · Sicherheit \(confidence) % · \(record.durationMs) ms"
         }
         if record.unknown == true {
