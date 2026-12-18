@@ -205,9 +205,25 @@ struct ResultBanner: View {
                 .font(.system(size: 56, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
             if let record {
+                if let raw = record.llmState, let state = ImageState(rawValue: raw), state != .normal {
+                    Label(state.title, systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline)
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .foregroundStyle(.yellow)
+                }
+                if let hint = record.llmHint {
+                    Text(hint)
+                        .font(.title3.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                }
                 Text(Self.detail(record))
                     .font(.callout)
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 8)
             } else {
                 Text("Warte auf Trigger")
                     .font(.callout)

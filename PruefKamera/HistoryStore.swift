@@ -44,6 +44,9 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var llmError: String? = nil
     /// false: Der KI-Server hat keine Wahrscheinlichkeit geliefert, „confidence“ ist dann ohne Bedeutung.
     var llmConfidenceKnown: Bool? = nil
+    /// KI-Sprachmodell: Bildzustand (Rohwert aus ImageState) und Meldung für den Bediener.
+    var llmState: String? = nil
+    var llmHint: String? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

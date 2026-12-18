@@ -220,6 +220,8 @@ final class AppModel: ObservableObject {
         var confidenceKnown = false
         var reason: String?
         var llmError: String?
+        var llmState: String?
+        var llmHint: String?
         if !roiResult.found {
             reason = "Teil im Suchbereich nicht gefunden."
         } else if let jpeg = LLMClient.jpeg(roiResult.image, maxSide: size) {
@@ -233,6 +235,8 @@ final class AppModel: ObservableObject {
                 confidenceKnown = answer.confidence != nil
                 confidence = answer.confidence ?? 1
                 reason = answer.reason
+                llmState = answer.state?.rawValue
+                llmHint = answer.hint
             } catch {
                 llmError = error.localizedDescription
                 reason = "Keine KI-Antwort, deshalb niO."
@@ -254,7 +258,8 @@ final class AppModel: ObservableObject {
             tool: InspectionTool.llm.rawValue, featureRect: roiResult.feature,
             roiAngle: abs(roiResult.angle) > 0.001 ? roiResult.angle : nil,
             llmReason: reason, llmMode: mode, llmError: llmError,
-            llmConfidenceKnown: confidenceKnown
+            llmConfidenceKnown: confidenceKnown,
+            llmState: llmState, llmHint: (llmHint?.isEmpty ?? true) ? nil : llmHint
         )
         count(verdict)
         history.add(record, image: AppSettings.saveImages ? image : nil)

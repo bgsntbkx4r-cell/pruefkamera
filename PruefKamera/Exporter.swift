@@ -36,7 +36,7 @@ enum Exporter {
         }
 
         // Historie
-        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild;heatmap;ki_variante;ki_begruendung;ki_fehler"]
+        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild;heatmap;ki_variante;ki_begruendung;ki_fehler;ki_bildzustand;ki_meldung"]
         var heatWrites: [(Data, URL)] = []
         for record in history.records {
             var heat = ""
@@ -56,7 +56,7 @@ enum Exporter {
             historyRows.append([
                 iso(record.date), record.verdict.rawValue, record.tool ?? "", num(record.confidence), "\(record.durationMs)", record.source,
                 flag(record.unknown), flag(record.belowMinimum), num(record.minIOConfidence),
-                num(record.anomalyScore), num(record.threshold), num(record.matchScore), image, heat, record.llmMode ?? "", csv(record.llmReason), csv(record.llmError),
+                num(record.anomalyScore), num(record.threshold), num(record.matchScore), image, heat, record.llmMode ?? "", csv(record.llmReason), csv(record.llmError), record.llmState ?? "", csv(record.llmHint),
             ].joined(separator: ";"))
         }
 

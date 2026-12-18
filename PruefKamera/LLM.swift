@@ -13,6 +13,49 @@ struct LLMVerdict {
     let reason: String
     /// Rohtext der Antwort (für Historie und Fehlersuche).
     let raw: String
+    /// Bildzustand aus der festen Liste (z. B. „normal“, „mehrere_teile“); nil bei alten Servern ohne Schema.
+    var state: ImageState? = nil
+    /// Kurzer Hinweis für den Bediener (reine Information, ändert die Entscheidung nicht).
+    var hint: String? = nil
+}
+
+/// Fester Bildzustand, den das Modell vor der Entscheidung angibt. Alles außer „normal“ ergibt immer niO.
+enum ImageState: String, CaseIterable {
+    case normal
+    case keinTeil = "kein_teil"
+    case falschesTeil = "falsches_teil"
+    case mehrereTeile = "mehrere_teile"
+    case zuDunkel = "zu_dunkel"
+    case zuHell = "zu_hell"
+    case unscharfVerdeckt = "unscharf_verdeckt"
+    case sonstiges
+
+    var title: String {
+        switch self {
+        case .normal: return "Normal"
+        case .keinTeil: return "Kein Teil"
+        case .falschesTeil: return "Falsches Teil"
+        case .mehrereTeile: return "Mehrere Teile"
+        case .zuDunkel: return "Bild zu dunkel"
+        case .zuHell: return "Bild zu hell"
+        case .unscharfVerdeckt: return "Unscharf / verdeckt"
+        case .sonstiges: return "Auffälligkeit"
+        }
+    }
+
+    /// Erklärung für das Modell.
+    var meaning: String {
+        switch self {
+        case .normal: return "genau ein erwartetes Teil, gut zu erkennen"
+        case .keinTeil: return "kein Prüfteil im Bild (leere Unterlage)"
+        case .falschesTeil: return "ein anderes Objekt als das erwartete Teil"
+        case .mehrereTeile: return "mehr als ein Prüfteil im Bild"
+        case .zuDunkel: return "Bild fast schwarz oder zu dunkel zum Beurteilen"
+        case .zuHell: return "Bild fast weiß oder überbelichtet"
+        case .unscharfVerdeckt: return "unscharf, verwackelt oder durch Hand oder Gegenstand verdeckt"
+        case .sonstiges: return "eine andere Auffälligkeit, die eine Bewertung verhindert"
+        }
+    }
 }
 
 /// Ein Beispielbild für die Variante „mit Beispielbildern“.
@@ -48,18 +91,19 @@ enum LLMClient {
     /// die Sicherheit kommt aus den Token-Wahrscheinlichkeiten.
     private static func decisionKey(_ mode: Mode) -> String { mode == .instruction ? "ergebnis" : "ja_nein" }
 
-    private static func schema(_ mode: Mode, checkPart: Bool) -> [String: Any] {
-        var properties: [String: Any] = ["beobachtung": ["type": "string"]]
-        var required = ["beobachtung"]
-        if checkPart {
-            properties["bauteil_vorhanden"] = ["type": "string", "enum": ["ja", "nein"]]
-            required.insert("bauteil_vorhanden", at: 0)
-        }
+    /// Reihenfolge (alphabetisch = Erzeugungsreihenfolge): beobachtung → bildzustand → ergebnis/ja_nein → meldung.
+    /// Die Meldung für den Bediener kommt zuletzt und kann die Entscheidung daher nicht beeinflussen.
+    private static func schema(_ mode: Mode) -> [String: Any] {
         let decision = decisionKey(mode)
-        properties[decision] = mode == .instruction
-            ? ["type": "string", "enum": ["iO", "niO"]]
-            : ["type": "string", "enum": ["ja", "nein"]]
-        required.append(decision)
+        let properties: [String: Any] = [
+            "beobachtung": ["type": "string"],
+            "bildzustand": ["type": "string", "enum": ImageState.allCases.map(\.rawValue)],
+            decision: mode == .instruction
+                ? ["type": "string", "enum": ["iO", "niO"]]
+                : ["type": "string", "enum": ["ja", "nein"]],
+            "meldung": ["type": "string"],
+        ]
+        let required = ["beobachtung", "bildzustand", decision, "meldung"]
         return [
             "type": "json_schema",
             "json_schema": [
@@ -76,23 +120,20 @@ enum LLMClient {
     }
 
     private static func formatHint(_ mode: Mode, part: String) -> String {
-        var fields: [String] = []
-        var steps: [String] = []
-        if !part.isEmpty {
-            fields.append("\"bauteil_vorhanden\": \"ja\" oder \"nein\"")
-            steps.append("Prüfe zuerst, ob \(part) im Bild zu sehen ist. Wenn nicht, antworte bei bauteil_vorhanden mit \"nein\".")
-        }
-        fields.append("\"beobachtung\": \"sachlich, was im Bild zu sehen ist\"")
-        steps.append("Beschreibe dann sachlich, was du siehst.")
-        if mode == .instruction {
-            fields.append("\"ergebnis\": \"iO\" oder \"niO\"")
-            steps.append("Entscheide zuletzt streng nach der Prüfanweisung. Das Ergebnis muss zur Beobachtung passen.")
-        } else {
-            fields.append("\"ja_nein\": \"ja\" oder \"nein\"")
-            steps.append("Beantworte zuletzt die Frage. Die Antwort muss zur Beobachtung passen.")
-        }
-        return "Antworte ausschließlich mit JSON in dieser Reihenfolge: {" + fields.joined(separator: ", ") + "}. "
-            + steps.joined(separator: " ")
+        let expected = part.isEmpty ? "das in der Anwendung beschriebene Prüfteil" : part
+        let states = ImageState.allCases.map { "\"\($0.rawValue)\" = \($0.meaning)" }.joined(separator: "; ")
+        let decision = mode == .instruction ? "\"ergebnis\": \"iO\" oder \"niO\"" : "\"ja_nein\": \"ja\" oder \"nein\""
+        let decide = mode == .instruction
+            ? "3. ergebnis: Entscheide streng nach der Prüfanweisung. Das Ergebnis muss zur Beobachtung passen."
+            : "3. ja_nein: Beantworte die Frage. Die Antwort muss zur Beobachtung passen."
+        return """
+        Erwartet wird genau ein Teil: \(expected).
+        Antworte ausschließlich mit JSON in dieser Reihenfolge: {"beobachtung": "...", "bildzustand": "...", \(decision), "meldung": "..."}.
+        1. beobachtung: Beschreibe sachlich in ein bis zwei Sätzen, was im Bild zu sehen ist, auch Unerwartetes (andere Gegenstände, Anzahl der Teile, Helligkeit, Schärfe).
+        2. bildzustand: Wähle genau einen Wert: \(states). Wähle "normal", wenn das Bild bewertbar ist.
+        \(decide)
+        4. meldung: Ein kurzer, konkreter Satz für den Maschinenbediener, was los ist und was er tun kann. Ist alles normal, fasse das Ergebnis kurz zusammen.
+        """
     }
 
     /// Basisadresse ohne abschließenden Schrägstrich, mit http:// davor.
@@ -142,13 +183,13 @@ enum LLMClient {
         var body: [String: Any] = [
             "model": model,
             "temperature": 0,
-            "max_tokens": 400,
+            "max_tokens": 500,
             "stream": false,
             "messages": [
                 ["role": "system", "content": system + "\n\n" + formatHint(mode, part: part)],
                 ["role": "user", "content": content],
             ],
-            "response_format": schema(mode, checkPart: !part.isEmpty),
+            "response_format": schema(mode),
             // Token-Wahrscheinlichkeiten, um die Sicherheit der Entscheidung zu berechnen (falls der Server sie liefert).
             "logprobs": true,
             "top_logprobs": 3,
@@ -173,9 +214,12 @@ enum LLMClient {
             let message = choices.first?["message"] as? [String: Any],
             let text = message["content"] as? String
         else { throw AppError(message: "Antwort des KI-Servers nicht lesbar.") }
-        var result = try parse(text, mode: mode, yesMeans: yesMeans, checkPart: !part.isEmpty)
-        if !result.reason.hasPrefix("Teil fehlt"), let p = decisionProbability(choices.first?["logprobs"], key: decisionKey(mode)) {
-            result = LLMVerdict(verdict: result.verdict, confidence: p, reason: result.reason, raw: result.raw)
+        var result = try parse(text, mode: mode, yesMeans: yesMeans)
+        // Sicherheit: bei normalem Bild die der Entscheidung, sonst die des gemeldeten Bildzustands.
+        let key = (result.state == nil || result.state == .normal) ? decisionKey(mode) : "bildzustand"
+        if let p = decisionProbability(choices.first?["logprobs"], key: key) {
+            result = LLMVerdict(verdict: result.verdict, confidence: p, reason: result.reason, raw: result.raw,
+                                state: result.state, hint: result.hint)
         }
         return result
     }
@@ -202,7 +246,7 @@ enum LLMClient {
     }
 
     /// Liest das JSON aus der Antwort, auch wenn das Modell Text darum herum schreibt.
-    static func parse(_ text: String, mode: Mode = .instruction, yesMeans: Verdict = .nio, checkPart: Bool = false) throws -> LLMVerdict {
+    static func parse(_ text: String, mode: Mode = .instruction, yesMeans: Verdict = .nio) throws -> LLMVerdict {
         var candidate = text
         if let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end {
             candidate = String(text[start...end])
@@ -210,8 +254,14 @@ enum LLMClient {
         if let data = candidate.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let observation = (obj["beobachtung"] as? String) ?? (obj["begruendung"] as? String) ?? ""
-            if checkPart, let present = obj["bauteil_vorhanden"] as? String, present.lowercased().hasPrefix("n") {
-                return LLMVerdict(verdict: .nio, confidence: nil, reason: "Teil fehlt oder falsches Teil: \(observation)", raw: text)
+            let hint = (obj["meldung"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let state = (obj["bildzustand"] as? String).flatMap { raw in
+                ImageState(rawValue: raw.lowercased().trimmingCharacters(in: .whitespaces)) ?? .sonstiges
+            }
+            // Nicht bewertbares Bild: immer niO, unabhängig von der Antwort auf die Frage.
+            if let state, state != .normal {
+                return LLMVerdict(verdict: .nio, confidence: nil, reason: "\(state.title): \(observation)", raw: text,
+                                  state: state, hint: hint)
             }
             let verdict: Verdict
             var reason = observation
@@ -223,7 +273,7 @@ enum LLMClient {
                 let e = (obj["ergebnis"] as? String ?? "").lowercased().replacingOccurrences(of: " ", with: "")
                 verdict = e.hasPrefix("io") ? .io : .nio
             }
-            return LLMVerdict(verdict: verdict, confidence: nil, reason: reason, raw: text)
+            return LLMVerdict(verdict: verdict, confidence: nil, reason: reason, raw: text, state: state, hint: hint)
         }
         throw AppError(message: "KI-Antwort enthält kein lesbares Ergebnis: \(text.prefix(120))")
     }
@@ -318,8 +368,8 @@ struct LLMSettingsSection: View {
                     TextEditor(text: $system).frame(minHeight: 90)
                 }
                 VStack(alignment: .leading) {
-                    Text("Erwartetes Teil (optional), z. B. „ein Kugelschreiber“").font(.caption).foregroundStyle(.secondary)
-                    TextField("leer = keine Vorab-Prüfung", text: $part)
+                    Text("Erwartetes Teil, z. B. „ein Kugelschreiber“").font(.caption).foregroundStyle(.secondary)
+                    TextField("leer = Teil aus der Anwendungsbeschreibung", text: $part)
                 }
                 Picker("Prüfart", selection: $modeRaw) {
                     ForEach(LLMClient.Mode.allCases) { Text($0.title).tag($0.rawValue) }
@@ -361,7 +411,7 @@ struct LLMSettingsSection: View {
             } header: {
                 Text("KI-Sprachmodell: Prüfung")
             } footer: {
-                Text("Erwartetes Teil: Ist es nicht im Bild (leere Unterlage, falsches Teil), ist das Ergebnis immer niO. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
+                Text("Bildzustand: Das Modell meldet vor der Entscheidung, ob das Bild bewertbar ist (normal, kein Teil, falsches Teil, mehrere Teile, zu dunkel, zu hell, unscharf/verdeckt, sonstiges). Alles außer „normal“ ergibt immer niO. Dazu schreibt es eine kurze Meldung für den Bediener, die die Entscheidung nicht verändert. Das erwartete Teil hilft ihm, falsche oder mehrere Teile zu erkennen. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
             }
         }
     }
