@@ -214,14 +214,18 @@ struct ResultBanner: View {
                 }
                 if let hint = record.llmHint {
                     Text(hint)
-                        .font(.title3.weight(.semibold))
+                        .font(.headline)
                         .multilineTextAlignment(.center)
+                        .lineLimit(5)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 8)
                 }
                 Text(Self.detail(record))
-                    .font(.callout)
+                    .font(.footnote)
                     .multilineTextAlignment(.center)
+                    .lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.horizontal, 8)
             } else {
@@ -240,10 +244,15 @@ extension ResultBanner {
     static func detail(_ record: InspectionRecord) -> String {
         let confidence = Int((record.confidence * 100).rounded())
         if let reason = record.llmReason, !reason.isEmpty {
-            if record.llmConfidenceKnown == false {
-                return "\(reason) · \(record.durationMs) ms"
+            var parts = [reason]
+            if record.belowMinimum == true, let minIO = record.minIOConfidence {
+                // Modell sagt iO, aber unter der eingestellten iO-Freigabe: deshalb niO.
+                parts.append("Modell: iO mit \(confidence) %, unter iO-Freigabe \(Int((minIO * 100).rounded())) % → niO")
+            } else if record.llmConfidenceKnown != false {
+                parts.append("Sicherheit \(confidence) %")
             }
-            return "\(reason) · Sicherheit \(confidence) % · \(record.durationMs) ms"
+            parts.append("\(record.durationMs) ms")
+            return parts.joined(separator: " · ")
         }
         if record.unknown == true {
             return "Unbekannt: ähnelt keinem angelernten Teil · \(record.durationMs) ms"
