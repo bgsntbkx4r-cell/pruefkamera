@@ -40,7 +40,8 @@ class Backbone(torch.nn.Module):
         x = (image / 255.0 - self.mean) / self.std
         f2 = self.layer2(self.layer1(self.stem(x)))
         f3 = self.layer3(f2)
-        f3 = F.interpolate(f3, size=f2.shape[-2:], mode="bilinear", align_corners=False)
+        # layer3 hat genau die halbe Auflösung von layer2 (alle Größen sind Vielfache von 16).
+        f3 = F.interpolate(f3, scale_factor=2.0, mode="bilinear", align_corners=False)
         f = torch.cat([self.pool(f2), self.pool(f3)], dim=1)
         return self.project(f)
 
