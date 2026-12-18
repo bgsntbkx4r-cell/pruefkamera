@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import UIKit
 import Vision
 
@@ -25,6 +26,19 @@ final class Classifier: ObservableObject {
     /// Weicht ein Bild stärker ab als die Schwelle, gilt es als unbekannt.
     @Published private(set) var knownCalibration: Calibration?
     @Published private(set) var isCalibrating = false
+
+    // „Anomalie fein“ (Core/PatchEngine.swift)
+    @Published private(set) var patchCalibration: PatchCalibration?
+    @Published private(set) var patchMessage: String?
+    @Published private(set) var isPreparingPatch = false
+    /// Das Bildnetz aus dem App-Bundle; nil, wenn es in dieser Version fehlt.
+    nonisolated static let patchNet: PatchNet? = {
+        guard let url = Bundle.main.url(forResource: "PatchBackbone", withExtension: "mlmodelc") else { return nil }
+        return try? PatchNet(compiledURL: url)
+    }()
+    private var patchFeatures: [UUID: PatchFeatures] = [:]
+    private var patchFeatureSize = 0
+    private var patchTask: Task<Void, Never>?
 
     private var prints: [UUID: PrintSet] = [:]
     private let directory = Storage.directory("SamplesV2")
@@ -87,6 +101,7 @@ final class Classifier: ObservableObject {
         removeFiles(sample)
         samples.removeAll { $0.id == sample.id }
         prints[sample.id] = nil
+        patchFeatures[sample.id] = nil
         saveIndex()
         recalibrate()
     }
@@ -95,6 +110,7 @@ final class Classifier: ObservableObject {
         samples.forEach(removeFiles)
         samples.removeAll()
         prints.removeAll()
+        patchFeatures.removeAll()
         saveIndex()
         recalibrate()
     }
@@ -114,6 +130,7 @@ final class Classifier: ObservableObject {
         let unknownTolerance = AppSettings.unknownTolerance
         let all = io + nio
 
+        recalibratePatch()
         guard io.count >= 2 else {
             calibration = nil
             knownCalibration = nil
@@ -140,6 +157,73 @@ final class Classifier: ObservableObject {
                 self.calibrationMessage = error.localizedDescription
             }
         }
+    }
+
+    // MARK: Anomalie fein
+
+    /// Berechnet die Merkmale der angelernten Teile (nur neue) und die Schwelle für „Anomalie fein“.
+    /// Läuft nur, wenn dieses Werkzeug gewählt ist, weil das Bildnetz Rechenzeit kostet.
+    func recalibratePatch() {
+        patchTask?.cancel()
+        guard AppSettings.tool == .patch else {
+            isPreparingPatch = false
+            return
+        }
+        guard let net = Self.patchNet else {
+            patchCalibration = nil
+            patchMessage = "Das Bildnetz fehlt in dieser App-Version."
+            return
+        }
+        let size = AppSettings.patchSize
+        if size != patchFeatureSize {
+            patchFeatures = [:]
+            patchFeatureSize = size
+            patchCalibration = nil
+        }
+        let items: [(SampleInfo, URL)] = samples.compactMap { sample in
+            let url = trainingImageURL(sample)
+            return FileManager.default.fileExists(atPath: url.path) ? (sample, url) : nil
+        }
+        let ioCount = items.filter { $0.0.label == .io }.count
+        guard ioCount >= 2 else {
+            patchCalibration = nil
+            isPreparingPatch = false
+            patchMessage = "Mindestens 2 iO-Teile anlernen, besser 10 oder mehr (Teile aus Version 0.4 zählen nicht)."
+            return
+        }
+        let cached = patchFeatures
+        let tolerance = AppSettings.tolerance
+        isPreparingPatch = true
+        patchTask = Task { [weak self] in
+            let (features, result): ([UUID: PatchFeatures], Result<PatchCalibration, Error>) =
+                await Task.detached(priority: .userInitiated) {
+                    var features = cached
+                    for (sample, url) in items where features[sample.id] == nil {
+                        guard let image = Self.loadImage(url) else { continue }
+                        features[sample.id] = try? net.features(image, size: size)
+                    }
+                    let io = items.filter { $0.0.label == .io }.compactMap { features[$0.0.id] }
+                    let nio = items.filter { $0.0.label == .nio }.compactMap { features[$0.0.id] }
+                    let result = Result { try PatchEngine.calibrate(io: io, nio: nio, tolerance: tolerance, size: size) }
+                    return (features, result)
+                }.value
+            guard !Task.isCancelled, let self, size == self.patchFeatureSize else { return }
+            self.patchFeatures = features
+            self.isPreparingPatch = false
+            switch result {
+            case .success(let calibration):
+                self.patchCalibration = calibration
+                self.patchMessage = nil
+            case .failure(let error):
+                self.patchCalibration = nil
+                self.patchMessage = error.localizedDescription
+            }
+        }
+    }
+
+    nonisolated static func loadImage(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     // MARK: Speicherung

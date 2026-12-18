@@ -38,6 +38,8 @@ public struct Classification {
     /// Abweichung je Rasterfeld (zeilenweise), geteilt durch die Schwelle: 1 = genau auf der Schwelle.
     /// Grundlage der Heatmap; nil, wenn nicht berechnet.
     public var tileRatios: [Double]? = nil
+    /// „Anomalie fein“: auffälligste Stelle, normiert innerhalb der ROI (0…1).
+    public var worstPoint: CGPoint? = nil
 }
 
 /// Wie gut sich die angelernten Teile trennen lassen (Kreuzvalidierung).

@@ -39,10 +39,11 @@ Bei jeder neuen Version gehst du so vor:
 4. **Prüfen:** Unter Einstellungen → „iO-Freigabe“ legst du fest, ab welcher Sicherheit ein Teil als iO gilt (z. B. 80 %). Modus „Prüfen“ wählen und **Trigger simulieren** antippen. Ergebnis, Sicherheit und Dauer erscheinen groß, darunter die Statistik. „Intervall“ löst automatisch im eingestellten Takt aus (ab 0,5 s). Bei niO wird der auffälligste Bereich rot markiert.
 5. **Historie:** Über das Uhr-Symbol oben links. Die Größe des FIFO-Speichers stellst du in den Einstellungen ein.
 
-### Zwei Prüfwerkzeuge (ab 0.5, Auswahl in den Einstellungen)
+### Drei Prüfwerkzeuge (Auswahl in den Einstellungen)
 
 - **Anomalie:** lernt, wie iO aussieht, und meldet Abweichungen. Dafür reichen iO-Teile.
 - **Klassifizierung (trainiert):** Lerne iO- und niO-Teile an und tippe im Modus „Anlernen“ auf **Modell trainieren**. Das iPhone trainiert mit Create ML ein Modell. Die Datenaugmentation (Helligkeit, Unschärfe, Rauschen, Ausschnitt, Drehung, Spiegelung) ist in den Einstellungen wählbar. Danach siehst du die Trainings- und Validierungsgenauigkeit.
+- **Anomalie fein (Heatmap)** (ab 0.11): wie Anomalie, aber ein Bildnetz prüft jede kleine Bildstelle einzeln und zeigt Abweichungen in einer feinen Heatmap (28 × 28 bis 100 × 100 Stellen, einstellbar). Dafür reichen iO-Teile.
 
 ## Technik
 
@@ -50,6 +51,7 @@ Bei jeder neuen Version gehst du so vor:
 - Das Xcode-Projekt wird mit [XcodeGen](https://github.com/yonaskolb/XcodeGen) aus `project.yml` erzeugt. Deshalb liegt keine `.xcodeproj`-Datei im Repo.
 - Bewertung (ab 0.4): Anomalie-Erkennung nach Bildbereichen. Die ROI wird in 3×3 Felder geteilt. Für die ganze ROI und jedes Feld berechnet Apples Vision-Framework einen Merkmalsvektor (Feature Print). Jedes Feld wird mit demselben Feld aller iO-Teile verglichen und auf die typische iO-Streuung normiert. Das auffälligste Feld bestimmt den Abweichungswert. Die Schwelle legt die App per Kreuzvalidierung so fest, dass sich die angelernten iO- und niO-Teile am besten trennen. Ohne niO-Teile gilt: Schwelle = größte iO-Abweichung × Toleranz. Alles läuft auf dem iPhone, ohne Internet.
 - Klassifizierung (ab 0.5): Create ML `MLImageClassifier` direkt auf dem iPhone, Transfer Learning mit Scene Print (Revision 2) und logistischer Regression, Augmentation über `ImageAugmentationOptions`. Das Modell wird auf dem Gerät kompiliert und über Vision/Core ML ausgeführt.
+- Anomalie fein (ab 0.11): PatchCore-Prinzip. WideResNet-50-2 (ImageNet), Schichten 2 und 3, 3×3-gemittelt und per fester Zufallsprojektion auf 256 Kanäle reduziert, als Core ML auf dem iPhone (Umwandlung: `Model/convert_backbone.py`, Workflow „Bildnetz umwandeln“, Release `modell-v1`). Alle Stellen der iO-Teile bilden die Speicherbank (höchstens 60 000, sonst gleichmäßig ausgedünnt). Jede Prüfstelle bekommt den Abstand zur nächsten Bankstelle; die geglättete Karte ist die Heatmap, ihr Maximum der Abweichungswert.
 - Positionsnachführung: normierte Kreuzkorrelation (NCC) der Referenz-ROI im verkleinerten Graustufenbild innerhalb des Suchbereichs.
 - Der Build läuft über `.github/workflows/build.yml` bei jedem Push auf `main`.
 

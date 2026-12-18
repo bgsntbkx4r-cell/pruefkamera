@@ -34,11 +34,11 @@ struct ContentView: View {
 
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
-                    if mode == .inspect, showHeatmap, let record = model.lastRecord, let ratios = record.heatmap {
+                    if mode == .inspect, showHeatmap, let record = model.lastRecord, let ratios = model.lastHeatmap {
                         HeatmapOverlay(ratios: ratios, region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1))
                     }
                     roiLayer
-                    if mode == .inspect, model.lastRecord?.heatmap != nil {
+                    if mode == .inspect, model.lastRecord != nil, model.lastHeatmap != nil {
                         HeatmapToggle(isOn: $showHeatmap)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     }
@@ -328,13 +328,19 @@ struct TrainingRow: View {
 /// Zeigt, wie gut sich die angelernten Teile trennen lassen.
 struct QualityRow: View {
     @EnvironmentObject private var classifier: Classifier
+    /// true: Lernqualität von „Anomalie fein“.
+    var fine = false
+
+    private var busy: Bool { fine ? classifier.isPreparingPatch : classifier.isCalibrating }
+    private var quality: LearnQuality? { fine ? classifier.patchCalibration?.quality : classifier.calibration?.quality }
+    private var message: String? { fine ? classifier.patchMessage : classifier.calibrationMessage }
 
     var body: some View {
         HStack(spacing: 8) {
-            if classifier.isCalibrating {
+            if busy {
                 ProgressView()
-                Text("Lernqualität wird berechnet …").font(.callout)
-            } else if let quality = classifier.calibration?.quality {
+                Text(fine ? "Bildnetz analysiert die angelernten Teile …" : "Lernqualität wird berechnet …").font(.callout)
+            } else if let quality {
                 Image(systemName: icon(quality))
                     .foregroundStyle(color(quality))
                 VStack(alignment: .leading, spacing: 1) {
@@ -344,7 +350,7 @@ struct QualityRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if let message = classifier.calibrationMessage {
+            } else if let message {
                 Image(systemName: "info.circle").foregroundStyle(.secondary)
                 Text(message).font(.callout)
             }
@@ -389,6 +395,8 @@ struct TeachPanel: View {
 
             if toolRaw == InspectionTool.classifier.rawValue {
                 TrainingRow()
+            } else if toolRaw == InspectionTool.patch.rawValue {
+                QualityRow(fine: true)
             } else {
                 QualityRow()
             }

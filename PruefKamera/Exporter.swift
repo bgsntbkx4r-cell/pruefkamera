@@ -36,7 +36,7 @@ enum Exporter {
         }
 
         // Historie
-        var historyRows = ["zeit;ergebnis;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild"]
+        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild"]
         for record in history.records {
             var image = ""
             if options.includeHistoryImages, record.hasImage {
@@ -47,7 +47,7 @@ enum Exporter {
                 }
             }
             historyRows.append([
-                iso(record.date), record.verdict.rawValue, num(record.confidence), "\(record.durationMs)", record.source,
+                iso(record.date), record.verdict.rawValue, record.tool ?? "", num(record.confidence), "\(record.durationMs)", record.source,
                 flag(record.unknown), flag(record.belowMinimum), num(record.minIOConfidence),
                 num(record.anomalyScore), num(record.threshold), num(record.matchScore), image,
             ].joined(separator: ";"))
@@ -112,7 +112,7 @@ enum Exporter {
         let defaults = UserDefaults.standard
         var settings: [String: Any] = [:]
         let keys = [
-            AppSettings.Key.tool, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
+            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
             AppSettings.Key.lensPosition, AppSettings.Key.torchOn, AppSettings.Key.torchLevel,
             AppSettings.Key.tolerance, AppSettings.Key.minIOConfidence, AppSettings.Key.unknownCheck,
             AppSettings.Key.unknownTolerance, AppSettings.Key.fifoMax, AppSettings.Key.saveImages,
@@ -142,6 +142,14 @@ enum Exporter {
         ]
         if let q = model.classifier.calibration?.quality {
             manifest["anomalie_lernqualitaet"] = [
+                "richtig": q.correct, "gesamt": q.total, "schwelle": q.threshold,
+                "io_max": q.ioMax, "nio_min": q.nioMin as Any,
+            ]
+        }
+        if let p = model.classifier.patchCalibration {
+            let q = p.quality
+            manifest["anomalie_fein"] = [
+                "raster": p.grid, "eingang_px": p.size, "stellen_gesammelt": p.bank.count,
                 "richtig": q.correct, "gesamt": q.total, "schwelle": q.threshold,
                 "io_max": q.ioMax, "nio_min": q.nioMin as Any,
             ]

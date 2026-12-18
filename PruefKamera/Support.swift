@@ -24,6 +24,7 @@ enum AppSettings {
         static let zoom = "zoom"
         static let manualFocus = "manualFocus"
         static let lensPosition = "lensPosition"
+        static let patchSize = "patchSize"
     }
 
     static func registerDefaults() {
@@ -47,6 +48,7 @@ enum AppSettings {
             Key.zoom: 1.0,
             Key.manualFocus: false,
             Key.lensPosition: 0.5,
+            Key.patchSize: 448,
         ])
     }
 
@@ -67,6 +69,11 @@ enum AppSettings {
     static var lensPosition: Double { UserDefaults.standard.double(forKey: Key.lensPosition) }
     static var tool: InspectionTool {
         InspectionTool(rawValue: UserDefaults.standard.string(forKey: Key.tool) ?? "") ?? .anomaly
+    }
+    /// Eingangsgröße des Bildnetzes für „Anomalie fein“ (224 … 800 → Heatmap 28 × 28 … 100 × 100).
+    static var patchSize: Int {
+        let v = UserDefaults.standard.integer(forKey: Key.patchSize)
+        return PatchNet.sizes.contains(v) ? v : 448
     }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }

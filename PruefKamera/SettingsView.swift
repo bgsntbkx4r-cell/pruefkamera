@@ -28,6 +28,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.lensPosition) private var lensPosition = 0.5
     @AppStorage(AppSettings.Key.unknownCheck) private var unknownCheck = true
     @AppStorage(AppSettings.Key.unknownTolerance) private var unknownTolerance = 1.5
+    @AppStorage(AppSettings.Key.patchSize) private var patchSize = 448
     @State private var confirmReset = false
     @State private var exportURL: URL?
     @State private var exporting = false
@@ -53,7 +54,25 @@ struct SettingsView: View {
                 } header: {
                     Text("Prüfwerkzeug")
                 } footer: {
-                    Text("Anomalie: lernt, wie iO aussieht, und meldet jede Abweichung. Dafür reichen iO-Teile, und es findet auch unbekannte Fehler. Klassifizierung: trainiert ein Modell auf iO und niO. Das ist trennschärfer bei bekannten Fehlern, braucht aber genug niO-Beispiele und ein Training.")
+                    Text("Anomalie: lernt, wie iO aussieht, und meldet jede Abweichung. Dafür reichen iO-Teile, und es findet auch unbekannte Fehler. Klassifizierung: trainiert ein Modell auf iO und niO. Das ist trennschärfer bei bekannten Fehlern, braucht aber genug niO-Beispiele und ein Training. Anomalie fein: wie Anomalie, aber ein Bildnetz vergleicht jede kleine Bildstelle einzeln. Findet kleine Fehler und zeigt sie in einer feinen Heatmap.")
+                }
+
+                if toolRaw == InspectionTool.patch.rawValue {
+                    Section {
+                        Picker("Auflösung", selection: $patchSize) {
+                            ForEach(PatchNet.sizes, id: \.self) { size in
+                                let grid = PatchNet.grid(forSize: size)
+                                Text("\(grid) × \(grid)\(size == 448 ? " (empfohlen)" : size >= 640 ? " (langsamer)" : "")").tag(size)
+                            }
+                        }
+                        if Classifier.patchNet == nil {
+                            Text("Das Bildnetz fehlt in dieser App-Version.").foregroundStyle(.red)
+                        }
+                    } header: {
+                        Text("Anomalie fein")
+                    } footer: {
+                        Text("Anzahl der Bildstellen, die einzeln geprüft werden, je Seite der ROI. Feiner findet kleinere Fehler, braucht aber mehr Prüfzeit und Speicher. Nach einer Änderung werden die angelernten Teile automatisch neu analysiert. Die Toleranz unter „Bewertung“ gilt auch hier, wenn keine niO-Teile angelernt sind.")
+                    }
                 }
 
                 if toolRaw == InspectionTool.classifier.rawValue {
@@ -225,6 +244,8 @@ struct SettingsView: View {
             .onChange(of: fifoMax) { _, _ in history.trim() }
             .onChange(of: tolerance) { _, _ in classifier.recalibrate() }
             .onChange(of: unknownTolerance) { _, _ in classifier.recalibrate() }
+            .onChange(of: toolRaw) { _, _ in classifier.recalibratePatch() }
+            .onChange(of: patchSize) { _, _ in classifier.recalibratePatch() }
             .confirmationDialog("Statistik auf 0 setzen?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Zurücksetzen", role: .destructive) { model.resetStats() }
             }

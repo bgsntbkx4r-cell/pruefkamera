@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.10.0"
+    MARKETING_VERSION: "0.11.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   PruefKamera:
@@ -16,6 +16,10 @@ targets:
     platform: iOS
     sources:
       - path: PruefKamera
+      # Bildnetz für „Anomalie fein“, wird im Cloud-Build aus dem Release „modell-v1“ geholt und übersetzt.
+      - path: Models/PatchBackbone.mlmodelc
+        type: folder
+        buildPhase: resources
     info:
       path: PruefKamera/Info.plist
       properties:

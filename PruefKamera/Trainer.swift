@@ -9,6 +9,8 @@ enum InspectionTool: String, CaseIterable, Identifiable {
     case anomaly
     /// Trainierter iO/niO-Klassifikator (Create ML, mit Augmentation).
     case classifier
+    /// Anomalie je Bildstelle mit Bildnetz (PatchCore-Prinzip), mit feiner Heatmap (ab Version 0.11).
+    case patch
 
     var id: String { rawValue }
 
@@ -16,6 +18,7 @@ enum InspectionTool: String, CaseIterable, Identifiable {
         switch self {
         case .anomaly: return "Anomalie"
         case .classifier: return "Klassifizierung (trainiert)"
+        case .patch: return "Anomalie fein (Heatmap)"
         }
     }
 }

@@ -6,3 +6,5 @@ Payload/
 .build/
 .swiftpm/
 benchmark-results/
+Models/
+model-download/

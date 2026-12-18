@@ -27,6 +27,10 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     /// Abweichung je Rasterfeld relativ zur Schwelle (Heatmap), zeilenweise.
     var heatmap: [Double]? = nil
     var minIOConfidence: Double? = nil
+    /// „Anomalie fein“: Seitenlänge der feinen Heatmap; die Werte liegen in einer eigenen Datei.
+    var heatmapGrid: Int? = nil
+    /// Verwendetes Prüfwerkzeug.
+    var tool: String? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.
@@ -50,7 +54,27 @@ final class HistoryStore: ObservableObject {
         directory.appendingPathComponent("\(record.id.uuidString)_t.jpg")
     }
 
-    func add(_ record: InspectionRecord, image: CGImage?) {
+    /// Feine Heatmap: ein Byte je Stelle, Wert = Abweichung / Schwelle × 100 (max. 2,55).
+    func heatURL(_ record: InspectionRecord) -> URL {
+        directory.appendingPathComponent("\(record.id.uuidString)_heat.bin")
+    }
+
+    /// Heatmap eines Eintrags: grob aus dem Index oder fein aus der eigenen Datei.
+    func heatmap(_ record: InspectionRecord) -> [Double]? {
+        if let ratios = record.heatmap { return ratios }
+        guard let grid = record.heatmapGrid, let data = try? Data(contentsOf: heatURL(record)),
+              data.count == grid * grid else { return nil }
+        return data.map { Double($0) / 100 }
+    }
+
+    nonisolated static func encodeHeat(_ ratios: [Double]) -> Data {
+        Data(ratios.map { UInt8(min(max($0 * 100, 0), 255).rounded()) })
+    }
+
+    func add(_ record: InspectionRecord, image: CGImage?, fineHeatmap: [Double]? = nil) {
+        if let fineHeatmap {
+            try? Self.encodeHeat(fineHeatmap).write(to: heatURL(record))
+        }
         if let image {
             if let full = JPEG.data(from: image, quality: 0.8) {
                 try? full.write(to: imageURL(record))
@@ -81,6 +105,7 @@ final class HistoryStore: ObservableObject {
     private func deleteFiles(_ record: InspectionRecord) {
         try? FileManager.default.removeItem(at: imageURL(record))
         try? FileManager.default.removeItem(at: thumbnailURL(record))
+        try? FileManager.default.removeItem(at: heatURL(record))
     }
 
     private func save() {

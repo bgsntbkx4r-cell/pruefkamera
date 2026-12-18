@@ -18,6 +18,15 @@ on:
       classifier:
         description: "Klassifizierung mittesten (true/false)"
         default: "true"
+      fein:
+        description: "Anomalie fein (Bildnetz): nein, zusaetzlich oder nur"
+        default: "nein"
+      patch_size:
+        description: "Eingangsgroesse Bildnetz (224, 320, 448, 640, 800)"
+        default: "224"
+
+permissions:
+  contents: read
 
 jobs:
   benchmark:
@@ -28,6 +37,17 @@ jobs:
 
       - name: Benchmark bauen
         run: swift build -c release --product mvtec-benchmark
+
+      - name: Bildnetz holen
+        if: github.event.inputs.fein != 'nein'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p model-download
+          gh release download modell-v1 -p PatchBackbone.mlpackage.zip -D model-download
+          ditto -x -k model-download/PatchBackbone.mlpackage.zip model-download
+          xcrun coremlcompiler compile model-download/PatchBackbone.mlpackage model-download
+          ls model-download
 
       - name: MVTec AD von Hugging Face laden und prüfen
         # Der offizielle MVTec-Server lehnt automatische Downloads ab. Deshalb eine öffentliche Kopie
@@ -42,6 +62,10 @@ jobs:
         run: |
           EXTRA=""
           if [ "${{ github.event.inputs.classifier }}" = "false" ]; then EXTRA="--no-classifier"; fi
+          case "${{ github.event.inputs.fein }}" in
+            zusaetzlich) EXTRA="$EXTRA --backbone model-download/PatchBackbone.mlmodelc --patch-size ${{ github.event.inputs.patch_size }}" ;;
+            nur) EXTRA="$EXTRA --backbone model-download/PatchBackbone.mlmodelc --patch-size ${{ github.event.inputs.patch_size }} --only-patch" ;;
+          esac
           CATS="${{ github.event.inputs.categories }}"
           if [ "$CATS" = "all" ]; then
             CATS="bottle,cable,capsule,carpet,grid,hazelnut,leather,metal_nut,pill,screw,tile,toothbrush,transistor,wood,zipper"

@@ -7,6 +7,7 @@
 //   swift run -c release mvtec-benchmark --data <mvtec-Ordner> --out <Ergebnis-Ordner>
 //        [--categories bottle,screw] [--shots 20,0] [--folds 3] [--no-classifier] [--no-augmentation]
 //   --shots: Anzahl iO-Trainingsbilder für „Anomalie“; 0 = alle Trainingsbilder.
+//   --backbone <PatchBackbone.mlpackage> [--patch-size 224] [--only-patch]: zusätzlich „Anomalie fein“ testen.
 
 import CoreGraphics
 import CreateML
@@ -32,6 +33,11 @@ struct Options {
     var serial = false
     /// Nur den Bericht aus den vorhandenen ergebnis-<kategorie>.json erzeugen.
     var reportOnly = false
+    /// Bildnetz für „Anomalie fein“ (.mlpackage oder .mlmodelc); nil = nicht testen.
+    var backbone: URL?
+    var patchSize = 224
+    /// Nur „Anomalie fein“ testen (ohne Vision-Anomalie und Klassifizierung).
+    var onlyPatch = false
 
     static func parse() -> Options {
         var o = Options()
@@ -51,6 +57,9 @@ struct Options {
             case "--no-augmentation": o.augmentation = false
             case "--serial": o.serial = true
             case "--report": o.reportOnly = true
+            case "--backbone": o.backbone = URL(fileURLWithPath: value())
+            case "--patch-size": o.patchSize = Int(value()) ?? 224
+            case "--only-patch": o.onlyPatch = true; o.classifier = false
             default: print("Unbekannte Option: \(key)")
             }
         }
@@ -149,6 +158,9 @@ struct CategoryResult: Codable {
     var anomaly: [AnomalyResult] = []
     var classifier: ClassifierResult?
     var seconds: Double = 0
+    /// „Anomalie fein“ (Bildnetz je Bildstelle), je Anzahl iO-Trainingsbilder.
+    var patch: [AnomalyResult]? = nil
+    var patchSize: Int? = nil
 }
 
 // MARK: - Anomalie
@@ -167,6 +179,42 @@ func runAnomaly(trainPrints: [PrintSet], testPrints: [PrintSet], testIsDefect: [
     return AnomalyResult(shots: selected.count,
                          auroc: auroc(defect: defect, good: good),
                          accuracyDefaultThreshold: Double(correct) / Double(testPrints.count))
+}
+
+// MARK: - Anomalie fein
+
+func patchFeatures(for urls: [URL], net: PatchNet, size: Int) throws -> [PatchFeatures] {
+    try urls.map { url in
+        try autoreleasepool {
+            guard let image = loadImage(url) else { throw AppError(message: "Bild nicht lesbar: \(url.path)") }
+            return try net.features(image, size: size)
+        }
+    }
+}
+
+func runPatch(train: [PatchFeatures], test: [PatchFeatures], testIsDefect: [Bool], shots: Int, size: Int) throws -> AnomalyResult {
+    let selected = shots == 0 ? train : evenlySpaced(train, count: shots)
+    let calibration = try PatchEngine.calibrate(io: selected, nio: [], tolerance: 1.2, size: size)
+    var scores = [Double](repeating: 0, count: test.count)
+    var verdicts = [Verdict](repeating: .io, count: test.count)
+    scores.withUnsafeMutableBufferPointer { s in
+        verdicts.withUnsafeMutableBufferPointer { v in
+            DispatchQueue.concurrentPerform(iterations: test.count) { i in
+                let r = PatchEngine.classify(test[i], calibration: calibration)
+                s[i] = r.score
+                v[i] = r.verdict
+            }
+        }
+    }
+    var good: [Double] = []
+    var defect: [Double] = []
+    var correct = 0
+    for i in test.indices {
+        if testIsDefect[i] { defect.append(scores[i]) } else { good.append(scores[i]) }
+        if (verdicts[i] == .nio) == testIsDefect[i] { correct += 1 }
+    }
+    return AnomalyResult(shots: selected.count, auroc: auroc(defect: defect, good: good),
+                         accuracyDefaultThreshold: Double(correct) / Double(test.count))
 }
 
 // MARK: - Klassifizierung
@@ -239,12 +287,25 @@ func markdown(_ results: [CategoryResult], options: Options, augmentationNames: 
         header += " Klassifizierung AUROC | Klassifizierung Genauigkeit |"
         line += "---:|---:|"
     }
+    let hasPatch = results.contains { $0.patch != nil }
+    if hasPatch {
+        for s in shotLabels {
+            header += " Anomalie fein AUROC (\(s) iO) | Anomalie fein Genauigkeit (\(s) iO) |"
+            line += "---:|---:|"
+        }
+    }
     md += header + "\n" + line + "\n"
 
     for r in results {
         var row = "| \(r.category) | \(r.trainGood) | \(r.testGood)/\(r.testDefect) |"
         for a in r.anomaly { row += " \(percent(a.auroc)) | \(percent(a.accuracyDefaultThreshold)) |" }
         if options.classifier { row += " \(percent(r.classifier?.auroc)) | \(percent(r.classifier?.accuracy)) |" }
+        if hasPatch {
+            for k in options.shots.indices {
+                let a = r.patch.flatMap { $0.indices.contains(k) ? $0[k] : nil }
+                row += " \(percent(a?.auroc)) | \(percent(a?.accuracyDefaultThreshold)) |"
+            }
+        }
         md += row + "\n"
     }
 
@@ -260,6 +321,13 @@ func markdown(_ results: [CategoryResult], options: Options, augmentationNames: 
     if options.classifier {
         avg += " **\(percent(mean(results.compactMap { $0.classifier?.auroc })))** |"
         avg += " \(percent(mean(results.compactMap { $0.classifier?.accuracy }))) |"
+    }
+    if hasPatch {
+        for k in options.shots.indices {
+            let values = results.compactMap { r in r.patch.flatMap { $0.indices.contains(k) ? $0[k] : nil } }
+            avg += " **\(percent(mean(values.map(\.auroc))))** |"
+            avg += " \(percent(mean(values.map(\.accuracyDefaultThreshold)))) |"
+        }
     }
     md += avg + "\n\n"
 
@@ -311,6 +379,17 @@ struct Benchmark {
             return
         }
 
+        var patchNet: PatchNet?
+        if let backbone = options.backbone {
+            do {
+                let compiled = backbone.pathExtension == "mlmodelc" ? backbone : try PatchNet.compile(backbone)
+                patchNet = try PatchNet(compiledURL: compiled)
+                log("Bildnetz geladen (\(options.patchSize) px → \(PatchNet.grid(forSize: options.patchSize)) × \(PatchNet.grid(forSize: options.patchSize)) Stellen)")
+            } catch {
+                log("Bildnetz konnte nicht geladen werden: \(error.localizedDescription)")
+            }
+        }
+
         var results: [CategoryResult] = []
         for category in options.categories {
             let catStart = Date()
@@ -336,6 +415,24 @@ struct Benchmark {
                                         testGood: testIsDefect.filter { !$0 }.count,
                                         testDefect: testIsDefect.filter { $0 }.count)
             do {
+                if let patchNet {
+                    let t0 = Date()
+                    let train = try patchFeatures(for: trainGood, net: patchNet, size: options.patchSize)
+                    let test = try patchFeatures(for: testURLs, net: patchNet, size: options.patchSize)
+                    let perImage = Date().timeIntervalSince(t0) / Double(trainGood.count + testURLs.count) * 1000
+                    log(String(format: "  Bildnetz-Merkmale berechnet (%.0f ms je Bild)", perImage))
+                    var patchResults: [AnomalyResult] = []
+                    for shots in options.shots {
+                        let a = try runPatch(train: train, test: test, testIsDefect: testIsDefect, shots: shots, size: options.patchSize)
+                        patchResults.append(a)
+                        log("  Anomalie fein (\(a.shots) iO): AUROC \(percent(a.auroc)), Genauigkeit \(percent(a.accuracyDefaultThreshold))")
+                    }
+                    result.patch = patchResults
+                    result.patchSize = options.patchSize
+                }
+                if options.onlyPatch {
+                    throw SkipRest()
+                }
                 let trainPrints = try printSets(for: trainGood, serial: options.serial)
                 let testPrints = try printSets(for: testURLs, serial: options.serial)
                 log("  Merkmale berechnet")
@@ -351,6 +448,8 @@ struct Benchmark {
                     result.classifier = c
                     log("  Klassifizierung: AUROC \(percent(c.auroc)), Genauigkeit \(percent(c.accuracy))")
                 }
+            } catch is SkipRest {
+                // nur „Anomalie fein“ gewünscht
             } catch {
                 log("  Fehler: \(error.localizedDescription)")
             }
@@ -374,3 +473,5 @@ struct Benchmark {
         }
     }
 }
+
+struct SkipRest: Error {}

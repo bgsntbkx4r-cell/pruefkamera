@@ -18,6 +18,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastImage: UIImage?
     /// ROI der letzten Prüfung, nach der Nachführung (für die Anzeige im Live-Bild).
     @Published private(set) var lastROI: CGRect?
+    /// Heatmap der letzten Prüfung (grob 3 × 3 oder fein), relativ zur Schwelle.
+    @Published private(set) var lastHeatmap: [Double]?
     @Published private(set) var isBusy = false
     @Published var info: String?
     @Published var error: String?
@@ -63,7 +65,17 @@ final class AppModel: ObservableObject {
         let known = classifier.knownCalibration
         let unknownCheck = AppSettings.unknownCheck
         let trainedModel = trainer.model
+        let patchCalibration = classifier.patchCalibration
+        let patchNet = Classifier.patchNet
         switch tool {
+        case .patch where patchNet == nil:
+            error = "Das Bildnetz fehlt in dieser App-Version."
+            return nil
+        case .patch where patchCalibration == nil:
+            error = classifier.isPreparingPatch
+                ? "Angelernte Teile werden noch vorbereitet, bitte kurz warten."
+                : (classifier.patchMessage ?? "Bitte zuerst Teile anlernen.")
+            return nil
         case .anomaly where calibration == nil:
             error = classifier.calibrationMessage ?? "Bitte zuerst Teile anlernen."
             return nil
@@ -84,6 +96,10 @@ final class AppModel: ObservableObject {
                     let notFound = Classification(verdict: .nio, confidence: 1, score: .infinity,
                                                   threshold: calibration?.threshold ?? 0.5, worstTile: nil)
                     return (notFound, roiResult, false)
+                }
+                if tool == .patch, let patchNet, let patchCalibration {
+                    let features = try patchNet.features(roiResult.image, size: patchCalibration.size)
+                    return (PatchEngine.classify(features, calibration: patchCalibration), roiResult, false)
                 }
                 if tool == .classifier, let trainedModel {
                     // Bekannt-Prüfung: Ähnelt das Bild keinem angelernten Teil, ist es niO („Unbekannt“),
@@ -125,14 +141,21 @@ final class AppModel: ObservableObject {
                 matchScore: roiResult.score,
                 anomalyScore: result.score.isFinite ? result.score : nil,
                 threshold: result.threshold,
-                defectRect: verdict == .nio ? Self.defectRect(tile: result.worstTile, roi: roiResult.rect) : nil,
+                defectRect: verdict == .nio
+                    ? (result.worstPoint.map { Self.defectRect(point: $0, roi: roiResult.rect) }
+                        ?? Self.defectRect(tile: result.worstTile, roi: roiResult.rect))
+                    : nil,
                 belowMinimum: belowMinimum ? true : nil,
                 unknown: unknown ? true : nil,
-                heatmap: result.tileRatios,
-                minIOConfidence: minIO
+                heatmap: tool == .patch ? nil : result.tileRatios,
+                minIOConfidence: minIO,
+                heatmapGrid: tool == .patch ? result.tileRatios.map { Int(Double($0.count).squareRoot().rounded()) } : nil,
+                tool: tool.rawValue
             )
             count(verdict)
-            history.add(record, image: AppSettings.saveImages ? image : nil)
+            history.add(record, image: AppSettings.saveImages ? image : nil,
+                        fineHeatmap: tool == .patch ? result.tileRatios : nil)
+            lastHeatmap = result.tileRatios
             lastRecord = record
             lastImage = UIImage(cgImage: image)
             lastROI = roiResult.rect
@@ -159,6 +182,7 @@ final class AppModel: ObservableObject {
         lastRecord = nil
         lastImage = nil
         lastROI = nil
+        lastHeatmap = nil
         saveStats()
     }
 
@@ -233,6 +257,16 @@ final class AppModel: ObservableObject {
         let base = roi ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         let grid = Classifier.grid
         return Classifier.tileRect(row: tile / grid, col: tile % grid, grid: grid, in: base)
+    }
+
+    /// Bereich um die auffälligste Stelle (normiert innerhalb der ROI) als Rechteck im Gesamtbild.
+    nonisolated static func defectRect(point: CGPoint, roi: CGRect?) -> CGRect {
+        let base = roi ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let w = base.width / 6
+        let h = base.height / 6
+        let x = min(max(base.minX + point.x * base.width - w / 2, base.minX), base.maxX - w)
+        let y = min(max(base.minY + point.y * base.height - h / 2, base.minY), base.maxY - h)
+        return CGRect(x: x, y: y, width: w, height: h)
     }
 
     // MARK: Intervall-Trigger

@@ -20,6 +20,17 @@ jobs:
       - name: XcodeGen installieren
         run: brew install xcodegen
 
+      - name: Bildnetz holen und übersetzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p Models model-download
+          gh release download modell-v1 -p PatchBackbone.mlpackage.zip -D model-download
+          ditto -x -k model-download/PatchBackbone.mlpackage.zip model-download
+          xcrun coremlcompiler compile model-download/PatchBackbone.mlpackage Models
+          ls -la Models/PatchBackbone.mlmodelc
+          du -sh Models/PatchBackbone.mlmodelc
+
       - name: Xcode-Projekt erzeugen
         run: xcodegen generate
 
