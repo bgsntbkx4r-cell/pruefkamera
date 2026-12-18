@@ -264,6 +264,62 @@ public enum PatchEngine {
         return (Double(map.isEmpty ? 0 : map[worst]), map, worst)
     }
 
+    /// Größte zusammenhängende Fläche (4er-Nachbarschaft) von Stellen über `threshold`, in Stellen.
+    public static func largestBlob(_ map: [Float], grid: Int, threshold: Float) -> Int {
+        var seen = [Bool](repeating: false, count: map.count)
+        var best = 0
+        var stack: [Int] = []
+        for start in map.indices where map[start] > threshold && !seen[start] {
+            seen[start] = true
+            stack.append(start)
+            var size = 0
+            while let i = stack.popLast() {
+                size += 1
+                let x = i % grid, y = i / grid
+                for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                    where nx >= 0 && ny >= 0 && nx < grid && ny < grid {
+                    let j = ny * grid + nx
+                    if !seen[j] && map[j] > threshold {
+                        seen[j] = true
+                        stack.append(j)
+                    }
+                }
+            }
+            best = max(best, size)
+        }
+        return best
+    }
+
+    /// Quantil (0…1) einer Werteliste.
+    public static func quantile(_ values: [Float], _ q: Double) -> Float {
+        guard !values.isEmpty else { return 0 }
+        let sorted = values.sorted()
+        let k = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * q).rounded())))
+        return sorted[k]
+    }
+
+    /// Abweichungskarten aller iO-Teile per Kreuzvalidierung (jedes ohne seine eigenen Stellen).
+    public static func looMaps(_ io: [PatchFeatures], bank: PatchBank) -> [[Float]] {
+        var maps = [[Float]](repeating: [], count: io.count)
+        maps.withUnsafeMutableBufferPointer { out in
+            DispatchQueue.concurrentPerform(iterations: io.count) { i in
+                out[i] = scoreMap(io[i], bank: bank, excluding: i).map
+            }
+        }
+        return maps
+    }
+
+    /// Abweichungskarten beliebiger Bilder gegen die ganze Bank.
+    public static func maps(_ queries: [PatchFeatures], bank: PatchBank) -> [[Float]] {
+        var maps = [[Float]](repeating: [], count: queries.count)
+        maps.withUnsafeMutableBufferPointer { out in
+            DispatchQueue.concurrentPerform(iterations: queries.count) { i in
+                out[i] = scoreMap(queries[i], bank: bank).map
+            }
+        }
+        return maps
+    }
+
     public static func calibrate(io: [PatchFeatures], nio: [PatchFeatures], tolerance: Double, size: Int,
                                  budget: Int = defaultBudget) throws -> PatchCalibration {
         guard io.count >= 2 else {

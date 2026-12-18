@@ -160,6 +160,8 @@ struct CategoryResult: Codable {
     var seconds: Double = 0
     /// „Anomalie fein“ (Bildnetz je Bildstelle), je Anzahl iO-Trainingsbilder.
     var patch: [AnomalyResult]? = nil
+    /// Schwellenregeln für reines iO-Anlernen, je Anzahl iO-Trainingsbilder.
+    var rules: [RuleResult]? = nil
     var patchSize: Int? = nil
 }
 
@@ -215,6 +217,71 @@ func runPatch(train: [PatchFeatures], test: [PatchFeatures], testIsDefect: [Bool
     }
     return AnomalyResult(shots: selected.count, auroc: auroc(defect: defect, good: good),
                          accuracyDefaultThreshold: Double(correct) / Double(test.count))
+}
+
+// MARK: - Schwellenregeln (nur iO angelernt)
+
+struct RuleResult: Codable {
+    let shots: Int
+    let rule: String
+    /// Anteil der Gutteile, die fälschlich niO werden.
+    let falseReject: Double
+    /// Anteil der Fehlerteile, die erkannt werden.
+    let detection: Double
+    var balanced: Double { (1 - falseReject + detection) / 2 }
+}
+
+/// Vergleicht Schwellenregeln auf denselben Abweichungskarten.
+func runRules(train: [PatchFeatures], test: [PatchFeatures], testIsDefect: [Bool], shots: Int) -> [RuleResult] {
+    let selected = shots == 0 ? train : evenlySpaced(train, count: shots)
+    let grid = selected[0].grid
+    let cells = grid * grid
+    let bank = PatchBank(selected, budget: PatchEngine.defaultBudget)
+    let ioMaps = PatchEngine.looMaps(selected, bank: bank)
+    let testMaps = PatchEngine.maps(test, bank: bank)
+    let ioMax = ioMaps.map { Double($0.max() ?? 0) }
+    let testMax = testMaps.map { Double($0.max() ?? 0) }
+    let allIO = ioMaps.flatMap { $0 }
+
+    func evaluate(_ name: String, _ isNIO: (Int) -> Bool) -> RuleResult {
+        var fr = 0, good = 0, det = 0, bad = 0
+        for i in test.indices {
+            let n = isNIO(i)
+            if testIsDefect[i] { bad += 1; if n { det += 1 } } else { good += 1; if n { fr += 1 } }
+        }
+        return RuleResult(shots: selected.count, rule: name,
+                          falseReject: good > 0 ? Double(fr) / Double(good) : .nan,
+                          detection: bad > 0 ? Double(det) / Double(bad) : .nan)
+    }
+
+    var out: [RuleResult] = []
+    // A: größtes iO-Bild × Toleranz (bisher)
+    let top = ioMax.max() ?? 0
+    for t in [1.0, 1.1, 1.2, 1.5] {
+        out.append(evaluate(String(format: "A max×%.1f", t)) { testMax[$0] > top * t })
+    }
+    // B: Median + k × robuste Streuung der iO-Bildwerte
+    let sortedMax = ioMax.sorted()
+    let med = sortedMax[sortedMax.count / 2]
+    let mad = (ioMax.map { abs($0 - med) }.sorted())[ioMax.count / 2] * 1.4826
+    for k in [2.0, 3.0, 4.0, 6.0] {
+        out.append(evaluate(String(format: "B med+%.0fσ", k)) { testMax[$0] > med + k * max(mad, 1e-6) })
+    }
+    // C: Stellen-Schwelle aus allen iO-Stellen (Quantil × Faktor) plus Mindestfläche
+    for q in [0.999, 0.9999] {
+        let pq = Double(PatchEngine.quantile(allIO, q))
+        for f in [1.0, 1.1, 1.2] {
+            let pt = Float(pq * f)
+            let ioBlob = ioMaps.map { PatchEngine.largestBlob($0, grid: grid, threshold: pt) }.max() ?? 0
+            let testBlob = testMaps.map { PatchEngine.largestBlob($0, grid: grid, threshold: pt) }
+            for a in [0.0005, 0.002, 0.005, 0.01] {
+                let minCells = max(1, Int((a * Double(cells)).rounded()))
+                out.append(evaluate(String(format: "C q%.4f×%.1f A%.2f%%", q, f, a * 100)) { testBlob[$0] >= minCells })
+            }
+            out.append(evaluate(String(format: "C q%.4f×%.1f A=auto", q, f)) { testBlob[$0] > ioBlob })
+        }
+    }
+    return out
 }
 
 // MARK: - Klassifizierung
@@ -334,6 +401,21 @@ func markdown(_ results: [CategoryResult], options: Options, augmentationNames: 
     }
     md += avg + "\n\n"
 
+    let ruleResults = results.compactMap { $0.rules }
+    if !ruleResults.isEmpty {
+        md += "## Schwellenregeln bei reinem iO-Anlernen (Anomalie fein)\n\n"
+        md += "Mittel über alle Kategorien. Ausgewogene Genauigkeit = (Gutteile richtig + Fehler erkannt) / 2.\n\n"
+        md += "| iO-Bilder | Regel | Gutteile fälschlich niO | Fehler erkannt | ausgewogen |\n|---|---|---:|---:|---:|\n"
+        let perShot = max(1, ruleResults[0].count / max(options.shots.count, 1))
+        for (idx, r0) in ruleResults[0].enumerated() {
+            let same = ruleResults.compactMap { $0.indices.contains(idx) ? $0[idx] : nil }
+            let fr = mean(same.map(\.falseReject)) ?? .nan
+            let de = mean(same.map(\.detection)) ?? .nan
+            let shot = options.shots[min(idx / perShot, options.shots.count - 1)]
+            md += "| \(shot == 0 ? "alle" : "\(shot)") | \(r0.rule) | \(percent(fr)) | \(percent(de)) | \(percent((1 - fr + de) / 2)) |\n"
+        }
+        md += "\n"
+    }
     md += "**Referenz PatchCore** (WideResNet-50, ganzer Trainingssatz, offizielles Repository amazon-science/patchcore-inspection): Bild-AUROC im Mittel **99,2 %**, Ensemble 99,6 %.\n\n"
     md += "**Hinweise zum Vergleich:**\n"
     md += "- *Anomalie* lernt nur aus iO-Bildern, genau wie PatchCore, und ist deshalb direkt vergleichbar. „Genauigkeit“ nutzt die Standard-Schwelle der App ohne niO-Teile (größte iO-Abweichung × 1,2).\n"
@@ -432,6 +514,14 @@ struct Benchmark {
                     }
                     result.patch = patchResults
                     result.patchSize = options.patchSize
+                    var rules: [RuleResult] = []
+                    for shots in options.shots {
+                        let r = runRules(train: train, test: test, testIsDefect: testIsDefect, shots: shots)
+                        rules += r
+                        let best = r.max { $0.balanced < $1.balanced }!
+                        log("  Regeln (\(r[0].shots) iO): beste \(best.rule) · Gutteile fälschlich niO \(percent(best.falseReject)) · Fehler erkannt \(percent(best.detection))")
+                    }
+                    result.rules = rules
                 }
                 if options.onlyPatch {
                     throw SkipRest()
