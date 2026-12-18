@@ -124,7 +124,7 @@ enum Exporter {
         let defaults = UserDefaults.standard
         var settings: [String: Any] = [:]
         let keys = [
-            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.patchAreaRule, AppSettings.Key.patchFactor, AppSettings.Key.patchMinArea, AppSettings.Key.llmServer, AppSettings.Key.llmModel, AppSettings.Key.llmSystem, AppSettings.Key.llmPrompt, AppSettings.Key.llmExamples, AppSettings.Key.llmExampleCount, AppSettings.Key.llmImageSize, AppSettings.Key.llmTimeout, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
+            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.patchAreaRule, AppSettings.Key.patchFactor, AppSettings.Key.patchMinArea, AppSettings.Key.llmServer, AppSettings.Key.llmModel, AppSettings.Key.llmSystem, AppSettings.Key.llmPrompt, AppSettings.Key.llmExamples, AppSettings.Key.llmExampleCount, AppSettings.Key.llmImageSize, AppSettings.Key.llmTimeout, AppSettings.Key.llmMode, AppSettings.Key.llmQuestion, AppSettings.Key.llmYesMeans, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
             AppSettings.Key.lensPosition, AppSettings.Key.torchOn, AppSettings.Key.torchLevel,
             AppSettings.Key.tolerance, AppSettings.Key.minIOConfidence, AppSettings.Key.unknownCheck,
             AppSettings.Key.unknownTolerance, AppSettings.Key.fifoMax, AppSettings.Key.saveImages,

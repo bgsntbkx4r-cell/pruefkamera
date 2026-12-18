@@ -36,6 +36,9 @@ enum AppSettings {
         static let llmExampleCount = "llmExampleCount"
         static let llmImageSize = "llmImageSize"
         static let llmTimeout = "llmTimeout"
+        static let llmMode = "llmMode"
+        static let llmQuestion = "llmQuestion"
+        static let llmYesMeans = "llmYesMeans"
     }
 
     static func registerDefaults() {
@@ -71,6 +74,9 @@ enum AppSettings {
             Key.llmExampleCount: 1,
             Key.llmImageSize: 768,
             Key.llmTimeout: 15.0,
+            Key.llmMode: LLMClient.Mode.question.rawValue,
+            Key.llmQuestion: LLMClient.defaultQuestion,
+            Key.llmYesMeans: Verdict.nio.rawValue,
         ])
     }
 
@@ -111,6 +117,11 @@ enum AppSettings {
     static var llmExampleCount: Int { min(max(UserDefaults.standard.integer(forKey: Key.llmExampleCount), 1), 3) }
     static var llmImageSize: Int { max(256, UserDefaults.standard.integer(forKey: Key.llmImageSize)) }
     static var llmTimeout: Double { max(3, UserDefaults.standard.double(forKey: Key.llmTimeout)) }
+    static var llmMode: LLMClient.Mode {
+        LLMClient.Mode(rawValue: UserDefaults.standard.string(forKey: Key.llmMode) ?? "") ?? .question
+    }
+    static var llmQuestion: String { UserDefaults.standard.string(forKey: Key.llmQuestion) ?? LLMClient.defaultQuestion }
+    static var llmYesMeans: Verdict { Verdict(rawValue: UserDefaults.standard.string(forKey: Key.llmYesMeans) ?? "") ?? .nio }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }
 

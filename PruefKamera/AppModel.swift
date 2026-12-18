@@ -208,7 +208,8 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        let mode = examples.isEmpty ? "Anweisung" : "Anweisung + \(examples.count) Beispiele"
+        let kind = AppSettings.llmMode == .question ? "Ja/Nein-Frage" : "Anweisung"
+        let mode = examples.isEmpty ? kind : "\(kind) + \(examples.count) Beispiele"
 
         let roiResult = await Task.detached(priority: .userInitiated) {
             ROIProcessor.apply(image, config: roiConfig, reference: reference)
@@ -224,7 +225,9 @@ final class AppModel: ObservableObject {
             do {
                 let answer = try await LLMClient.inspect(
                     image: jpeg, server: server, model: AppSettings.llmModel, system: AppSettings.llmSystem,
-                    prompt: AppSettings.llmPrompt, examples: examples, timeout: AppSettings.llmTimeout)
+                    prompt: AppSettings.llmMode == .question ? AppSettings.llmQuestion : AppSettings.llmPrompt,
+                    mode: AppSettings.llmMode, yesMeans: AppSettings.llmYesMeans,
+                    examples: examples, timeout: AppSettings.llmTimeout)
                 verdict = answer.verdict
                 confidence = max(0.5, answer.confidence)
                 reason = answer.reason
