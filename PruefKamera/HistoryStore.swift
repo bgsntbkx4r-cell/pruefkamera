@@ -31,6 +31,8 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var heatmapGrid: Int? = nil
     /// Verwendetes Prüfwerkzeug.
     var tool: String? = nil
+    /// Gefundenes Positions-Merkmal (normiert), falls nach Merkmal nachgeführt wurde.
+    var featureRect: CGRect? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

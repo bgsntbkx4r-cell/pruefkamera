@@ -97,6 +97,10 @@ struct HistoryDetail: View {
                                            region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1),
                                            aspect: image.size.width / image.size.height)
                         }
+                        if let feature = record.featureRect, image.size.height > 0 {
+                            ROIOverlay(rect: .constant(feature), color: .cyan, editable: false,
+                                       aspect: image.size.width / image.size.height)
+                        }
                         if let rect = record.roiRect, image.size.height > 0 {
                             ROIOverlay(rect: .constant(rect), color: record.verdict.color, editable: false,
                                        aspect: image.size.width / image.size.height)

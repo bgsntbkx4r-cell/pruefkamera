@@ -111,6 +111,8 @@ struct ContentView: View {
 }
 
 extension ContentView {
+    private var usesFeature: Bool { roi.config.tracking && roi.config.anchor == .feature }
+
     /// ROI über dem Live-Bild: im Modus „ROI“ bearbeitbar, beim Prüfen die zuletzt gefundene Position.
     @ViewBuilder
     var roiLayer: some View {
@@ -121,9 +123,15 @@ extension ContentView {
             switch mode {
             case .roi:
                 ROIOverlay(rect: $roi.config.rect, color: .yellow, editable: true)
+                if usesFeature {
+                    ROIOverlay(rect: $roi.config.featureRect, color: .cyan, editable: true)
+                }
             case .inspect:
                 if let found = model.lastROI, let verdict = model.lastRecord?.verdict {
                     ROIOverlay(rect: .constant(found), color: verdict.color, editable: false)
+                    if usesFeature, let feature = model.lastFeature {
+                        ROIOverlay(rect: .constant(feature), color: .cyan, editable: false)
+                    }
                     if let defect = model.lastRecord?.defectRect {
                         ROIOverlay(rect: .constant(defect), color: .red, editable: false)
                     }

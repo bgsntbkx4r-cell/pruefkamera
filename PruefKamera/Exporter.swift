@@ -143,7 +143,9 @@ enum Exporter {
             "ios": UIDevice.current.systemVersion,
             "einstellungen": settings,
             "roi": [
-                "aktiv": roi.enabled, "nachfuehrung": roi.tracking,
+                "aktiv": roi.enabled, "nachfuehrung": roi.tracking, "nachfuehren_nach": roi.anchor.rawValue,
+                "merkmal": ["x": roi.featureRect.minX, "y": roi.featureRect.minY,
+                            "breite": roi.featureRect.width, "hoehe": roi.featureRect.height],
                 "x": roi.rect.minX, "y": roi.rect.minY, "breite": roi.rect.width, "hoehe": roi.rect.height,
                 "suchbereich": roi.searchMargin, "mindest_uebereinstimmung": roi.minScore,
                 "referenzbild": model.roi.reference != nil,

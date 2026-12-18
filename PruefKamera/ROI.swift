@@ -13,6 +13,37 @@ struct ROIConfig: Codable, Equatable {
     var searchMargin = 0.15
     /// Unter diesem Übereinstimmungswert gilt das Teil als nicht gefunden.
     var minScore = 0.5
+    /// Wonach die Position gesucht wird: Inhalt der ROI selbst oder ein eigenes Merkmal.
+    var anchor: TrackingAnchor = .roi
+    /// Rahmen um das Positions-Merkmal (normiert), nur bei `anchor == .feature`.
+    var featureRect = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.15)
+
+    init() {}
+
+    // Eigene Dekodierung, damit gespeicherte Einstellungen älterer Versionen erhalten bleiben.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ROIConfig()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        rect = try c.decodeIfPresent(CGRect.self, forKey: .rect) ?? d.rect
+        tracking = try c.decodeIfPresent(Bool.self, forKey: .tracking) ?? d.tracking
+        searchMargin = try c.decodeIfPresent(Double.self, forKey: .searchMargin) ?? d.searchMargin
+        minScore = try c.decodeIfPresent(Double.self, forKey: .minScore) ?? d.minScore
+        anchor = try c.decodeIfPresent(TrackingAnchor.self, forKey: .anchor) ?? d.anchor
+        featureRect = try c.decodeIfPresent(CGRect.self, forKey: .featureRect) ?? d.featureRect
+    }
+}
+
+/// Bezug der Positionsnachführung.
+enum TrackingAnchor: String, Codable, CaseIterable, Identifiable {
+    /// Der Inhalt der ROI wird wiedergefunden (bisheriges Verhalten).
+    case roi
+    /// Ein eigenes Merkmal wird gesucht, z. B. eine Kante oder Bohrung, die bei iO und niO gleich aussieht.
+    /// Die ROI wandert um dieselbe Verschiebung mit.
+    case feature
+
+    var id: String { rawValue }
+    var title: String { self == .roi ? "ROI-Inhalt" : "Merkmal" }
 }
 
 /// Speichert ROI-Einstellungen und das Referenzbild, auf dem die ROI festgelegt wurde.
@@ -61,6 +92,8 @@ struct ROIResult {
     let score: Double?
     /// false, wenn die Nachführung das Teil nicht sicher gefunden hat.
     let found: Bool
+    /// Gefundene Lage des Positions-Merkmals (normiert), falls nach Merkmal nachgeführt wird.
+    var feature: CGRect? = nil
 }
 
 enum ROIProcessor {
@@ -72,13 +105,24 @@ enum ROIProcessor {
         var rect = clampToUnit(config.rect)
         var score: Double?
         var found = true
+        var feature: CGRect?
 
-        if config.tracking, let reference,
-           let match = TemplateMatcher.match(reference: reference, current: image,
-                                             roi: rect, margin: config.searchMargin) {
-            rect = clampToUnit(rect.offsetBy(dx: match.dx, dy: match.dy))
-            score = match.score
-            found = match.score >= config.minScore
+        if config.tracking, let reference {
+            // Gesucht wird entweder der ROI-Inhalt oder das eigene Merkmal; die ROI folgt der Verschiebung.
+            let anchorRect = config.anchor == .feature ? clampToUnit(config.featureRect) : rect
+            if let match = TemplateMatcher.match(reference: reference, current: image,
+                                                 roi: anchorRect, margin: config.searchMargin) {
+                rect = clampToUnit(rect.offsetBy(dx: match.dx, dy: match.dy))
+                if config.anchor == .feature {
+                    feature = clampToUnit(anchorRect.offsetBy(dx: match.dx, dy: match.dy))
+                }
+                score = match.score
+                found = match.score >= config.minScore
+            } else if config.anchor == .feature {
+                // Merkmal ohne Struktur oder außerhalb des Bildes: Position unbekannt.
+                score = nil
+                found = false
+            }
         }
 
         let width = CGFloat(image.width)
@@ -86,7 +130,7 @@ enum ROIProcessor {
         let pixelRect = CGRect(x: rect.minX * width, y: rect.minY * height,
                                width: rect.width * width, height: rect.height * height).integral
         let cropped = image.cropping(to: pixelRect) ?? image
-        return ROIResult(image: cropped, rect: rect, score: score, found: found)
+        return ROIResult(image: cropped, rect: rect, score: score, found: found, feature: feature)
     }
 
     /// Hält das Rechteck innerhalb des Bildes, ohne seine Größe zu ändern (soweit möglich).

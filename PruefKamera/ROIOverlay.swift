@@ -93,6 +93,12 @@ struct ROIPanel: View {
                 Toggle("Position nachführen", isOn: $roi.config.tracking)
 
                 if roi.config.tracking {
+                    Picker("Nachführen nach", selection: $roi.config.anchor) {
+                        ForEach(TrackingAnchor.allCases) { anchor in
+                            Text(anchor.title).tag(anchor)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Suchbereich ± \(Int(roi.config.searchMargin * 100)) % · Mindest-Übereinstimmung \(Int(roi.config.minScore * 100)) %")
                             .font(.caption)
@@ -128,9 +134,11 @@ struct ROIPanel: View {
     }
 
     private var hint: String {
-        var text = "Leg ein iO-Teil in Normallage, zieh den Rahmen um den Prüfbereich und nimm das Referenzbild auf."
-        if roi.config.tracking {
-            text += " Die App sucht das Teil dann bei jeder Prüfung im Suchbereich und schiebt den Rahmen mit (nur Verschiebung, keine Drehung)."
+        var text = "Leg ein Teil in Normallage, zieh den gelben Rahmen um den Prüfbereich und nimm das Referenzbild auf."
+        if roi.config.tracking && roi.config.anchor == .feature {
+            text += " Zieh den blauen Rahmen um ein Merkmal, das bei iO und niO gleich aussieht, z. B. eine Kante, Bohrung oder Beschriftung. Die App sucht bei jeder Prüfung dieses Merkmal und schiebt die ROI um dieselbe Strecke mit (nur Verschiebung, keine Drehung). Das Referenzbild darf dann auch ein niO-Teil sein."
+        } else if roi.config.tracking {
+            text += " Die App sucht den Inhalt der ROI dann bei jeder Prüfung im Suchbereich und schiebt den Rahmen mit (nur Verschiebung, keine Drehung). Dafür sollte das Referenzbild ein iO-Teil sein."
         }
         if !classifier.samples.isEmpty {
             text += " Nach einer Änderung der ROI bitte die Teile neu anlernen."

@@ -18,6 +18,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastImage: UIImage?
     /// ROI der letzten Prüfung, nach der Nachführung (für die Anzeige im Live-Bild).
     @Published private(set) var lastROI: CGRect?
+    /// Gefundenes Positions-Merkmal der letzten Prüfung.
+    @Published private(set) var lastFeature: CGRect?
     /// Heatmap der letzten Prüfung (grob 3 × 3 oder fein), relativ zur Schwelle.
     @Published private(set) var lastHeatmap: [Double]?
     @Published private(set) var isBusy = false
@@ -150,7 +152,8 @@ final class AppModel: ObservableObject {
                 heatmap: tool == .patch ? nil : result.tileRatios,
                 minIOConfidence: minIO,
                 heatmapGrid: tool == .patch ? result.tileRatios.map { Int(Double($0.count).squareRoot().rounded()) } : nil,
-                tool: tool.rawValue
+                tool: tool.rawValue,
+                featureRect: roiResult.feature
             )
             count(verdict)
             history.add(record, image: AppSettings.saveImages ? image : nil,
@@ -159,6 +162,7 @@ final class AppModel: ObservableObject {
             lastRecord = record
             lastImage = UIImage(cgImage: image)
             lastROI = roiResult.rect
+            lastFeature = roiResult.feature
             if roiResult.found {
                 error = nil
             } else {
@@ -182,6 +186,7 @@ final class AppModel: ObservableObject {
         lastRecord = nil
         lastImage = nil
         lastROI = nil
+        lastFeature = nil
         lastHeatmap = nil
         saveStats()
     }
@@ -242,6 +247,7 @@ final class AppModel: ObservableObject {
         }
         roi.setReference(image)
         lastROI = nil
+        lastFeature = nil
         error = nil
         info = "Referenzbild gespeichert."
     }
