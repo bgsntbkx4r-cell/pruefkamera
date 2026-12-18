@@ -86,6 +86,19 @@ enum LLMClient {
         }
     }
 
+    /// Basisadresse ohne abschließenden Schrägstrich, mit http:// davor.
+    static func baseURL(_ text: String) -> URL? {
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.hasSuffix("/v1") { s.removeLast(3) }
+        if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") { s = "http://" + s }
+        return URL(string: s)
+    }
+
+    static func jpeg(_ image: CGImage, maxSide: CGFloat) -> Data? {
+        JPEG.data(from: image, maxSide: maxSide, quality: 0.85)
+    }
+
     private static func imagePart(_ jpeg: Data) -> [String: Any] {
         ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())"]]
     }
@@ -156,7 +169,7 @@ enum LLMClient {
         }
         if let data = candidate.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let observation = obj["beobachtung"] as? String ?? obj["begruendung"] as? String ?? ""
+            let observation = (obj["beobachtung"] as? String) ?? (obj["begruendung"] as? String) ?? ""
             var conf = (obj["sicherheit"] as? NSNumber)?.doubleValue ?? 0.5
             if conf > 1 { conf /= 100 }  // falls in Prozent angegeben
             let verdict: Verdict
