@@ -36,8 +36,15 @@ enum Exporter {
         }
 
         // Historie
-        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild"]
+        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild;heatmap"]
+        var heatWrites: [(Data, URL)] = []
         for record in history.records {
+            var heat = ""
+            if let ratios = history.heatmap(record), let cg = HeatmapOverlay.image(ratios),
+               let png = UIImage(cgImage: cg).pngData() {
+                heat = "historie/\(fileStamp(record.date))_\(record.verdict.rawValue)_\(record.id.uuidString.prefix(8))_heatmap.png"
+                heatWrites.append((png, root.appendingPathComponent(heat)))
+            }
             var image = ""
             if options.includeHistoryImages, record.hasImage {
                 let source = history.imageURL(record)
@@ -49,7 +56,7 @@ enum Exporter {
             historyRows.append([
                 iso(record.date), record.verdict.rawValue, record.tool ?? "", num(record.confidence), "\(record.durationMs)", record.source,
                 flag(record.unknown), flag(record.belowMinimum), num(record.minIOConfidence),
-                num(record.anomalyScore), num(record.threshold), num(record.matchScore), image,
+                num(record.anomalyScore), num(record.threshold), num(record.matchScore), image, heat,
             ].joined(separator: ";"))
         }
 
@@ -67,11 +74,12 @@ enum Exporter {
         angelernt.csv     alle angelernten Bilder mit Klasse
         angelernt/iO, angelernt/niO   die Bilder selbst (ROI-Ausschnitt)
         historie.csv      alle Prüfungen im FIFO-Speicher mit Bewertung
-        historie/         Bilder der Prüfungen (falls mitexportiert)
+        historie/         Bilder der Prüfungen (falls mitexportiert) und Heatmaps (_heatmap.png)
         roi/              Referenzbild der Positionsnachführung
         """
 
         let copyList = copies
+        let heatList = heatWrites
         let samplesCSV = sampleRows.joined(separator: "\n")
         let historyCSV = historyRows.joined(separator: "\n")
         let zipName = "PruefKamera-Export-\(stamp).zip"
@@ -82,6 +90,10 @@ enum Exporter {
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? fm.removeItem(at: target)
                 try fm.copyItem(at: source, to: target)
+            }
+            for (data, target) in heatList {
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: target)
             }
             try samplesCSV.write(to: root.appendingPathComponent("angelernt.csv"), atomically: true, encoding: .utf8)
             try historyCSV.write(to: root.appendingPathComponent("historie.csv"), atomically: true, encoding: .utf8)
@@ -149,7 +161,7 @@ enum Exporter {
         if let p = model.classifier.patchCalibration {
             let q = p.quality
             manifest["anomalie_fein"] = [
-                "raster": p.grid, "eingang_px": p.size, "stellen_gesammelt": p.bank.count,
+                "raster": p.grid, "eingang_px": p.size, "stellen_gesammelt": p.bank.count, "heatmap_nullpunkt": p.baseline,
                 "richtig": q.correct, "gesamt": q.total, "schwelle": q.threshold,
                 "io_max": q.ioMax, "nio_min": q.nioMin as Any,
             ]

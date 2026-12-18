@@ -140,6 +140,8 @@ public struct PatchCalibration {
     public let threshold: Double
     public let quality: LearnQuality
     public let size: Int
+    /// Typischer Abweichungswert einer iO-Stelle (Median), Nullpunkt der Heatmap.
+    public var baseline: Double = 0
     public var grid: Int { PatchNet.grid(forSize: size) }
 }
 
@@ -270,9 +272,15 @@ public enum PatchEngine {
         let bank = PatchBank(io, budget: budget)
         // Kreuzvalidierung: jedes iO-Teil ohne seine eigenen Stellen, jedes niO-Teil gegen alle.
         var ioScores = [Double](repeating: 0, count: io.count)
+        var ioMedians = [Double](repeating: 0, count: io.count)
         ioScores.withUnsafeMutableBufferPointer { out in
-            DispatchQueue.concurrentPerform(iterations: io.count) { i in
-                out[i] = scoreMap(io[i], bank: bank, excluding: i).score
+            ioMedians.withUnsafeMutableBufferPointer { med in
+                DispatchQueue.concurrentPerform(iterations: io.count) { i in
+                    let r = scoreMap(io[i], bank: bank, excluding: i)
+                    out[i] = r.score
+                    let sorted = r.map.sorted()
+                    med[i] = sorted.isEmpty ? 0 : Double(sorted[sorted.count / 2])
+                }
             }
         }
         var nioScores = [Double](repeating: 0, count: nio.count)
@@ -288,7 +296,9 @@ public enum PatchEngine {
         let correct = ioScores.filter { $0 <= threshold }.count + nioScores.filter { $0 > threshold }.count
         let quality = LearnQuality(correct: correct, total: ioScores.count + nioScores.count,
                                    ioMax: ioMax, nioMin: nioScores.min(), threshold: threshold)
-        return PatchCalibration(bank: bank, threshold: threshold, quality: quality, size: size)
+        let baseline = ioMedians.sorted()[ioMedians.count / 2]
+        return PatchCalibration(bank: bank, threshold: threshold, quality: quality, size: size,
+                                baseline: min(baseline, threshold * 0.8))
     }
 
     public static func classify(_ query: PatchFeatures, calibration: PatchCalibration) -> Classification {
@@ -297,7 +307,11 @@ public enum PatchEngine {
         let verdict: Verdict = value <= threshold ? .io : .nio
         let margin = abs(value - threshold) / max(threshold, 1e-6)
         let confidence = 0.5 + 0.5 * min(1, margin / 0.5)
-        let ratios = map.map { Double($0) / max(threshold, 1e-6) }
+        // Heatmap: typische iO-Stelle = 0 (tiefblau), Schwelle = 1. So hebt sich eine Abweichung
+        // deutlich vom Hintergrund ab, auch wenn die Schwelle hoch liegt.
+        let base = calibration.baseline
+        let span = max(threshold - base, 1e-6)
+        let ratios = map.map { max(0, (Double($0) - base) / span) }
         let g = Double(query.grid)
         let point = CGPoint(x: (Double(worst % query.grid) + 0.5) / g, y: (Double(worst / query.grid) + 0.5) / g)
         return Classification(verdict: verdict, confidence: confidence, score: value, threshold: threshold,
