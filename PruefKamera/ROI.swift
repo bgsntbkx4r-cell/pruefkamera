@@ -17,6 +17,8 @@ struct ROIConfig: Codable, Equatable {
     var anchor: TrackingAnchor = .roi
     /// Rahmen um das Positions-Merkmal (normiert), nur bei `anchor == .feature`.
     var featureRect = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.15)
+    /// Größte gesuchte Drehung in Grad (0 = nur Verschiebung).
+    var maxRotation = 0.0
 
     init() {}
 
@@ -31,6 +33,7 @@ struct ROIConfig: Codable, Equatable {
         minScore = try c.decodeIfPresent(Double.self, forKey: .minScore) ?? d.minScore
         anchor = try c.decodeIfPresent(TrackingAnchor.self, forKey: .anchor) ?? d.anchor
         featureRect = try c.decodeIfPresent(CGRect.self, forKey: .featureRect) ?? d.featureRect
+        maxRotation = try c.decodeIfPresent(Double.self, forKey: .maxRotation) ?? d.maxRotation
     }
 }
 
@@ -94,6 +97,8 @@ struct ROIResult {
     let found: Bool
     /// Gefundene Lage des Positions-Merkmals (normiert), falls nach Merkmal nachgeführt wird.
     var feature: CGRect? = nil
+    /// Drehung der ROI (und des Merkmals) um ihren Mittelpunkt, im Bogenmaß, im Uhrzeigersinn.
+    var angle: Double = 0
 }
 
 enum ROIProcessor {
@@ -106,16 +111,32 @@ enum ROIProcessor {
         var score: Double?
         var found = true
         var feature: CGRect?
+        var angle = 0.0
 
         if config.tracking, let reference {
-            // Gesucht wird entweder der ROI-Inhalt oder das eigene Merkmal; die ROI folgt der Verschiebung.
+            // Gesucht wird entweder der ROI-Inhalt oder das eigene Merkmal; die ROI folgt Verschiebung und Drehung.
             let anchorRect = config.anchor == .feature ? clampToUnit(config.featureRect) : rect
+            let maxAngle = max(0, min(180, config.maxRotation)) * .pi / 180
             if let match = TemplateMatcher.match(reference: reference, current: image,
-                                                 roi: anchorRect, margin: config.searchMargin) {
-                rect = clampToUnit(rect.offsetBy(dx: match.dx, dy: match.dy))
-                if config.anchor == .feature {
-                    feature = clampToUnit(anchorRect.offsetBy(dx: match.dx, dy: match.dy))
+                                                 roi: anchorRect, margin: config.searchMargin, maxAngle: maxAngle) {
+                let W = Double(image.width), H = Double(image.height)
+                // Rechnung in Pixeln: Punkt q der Referenz liegt jetzt bei c + R(θ)·(q + d − c).
+                let c = CGPoint(x: anchorRect.midX * W, y: anchorRect.midY * H)
+                let d = CGPoint(x: match.dx * W, y: match.dy * H)
+                func moved(_ q: CGPoint) -> CGPoint {
+                    let v = CGPoint(x: q.x + d.x - c.x, y: q.y + d.y - c.y)
+                    let r = rotate(v, match.angle)
+                    return CGPoint(x: (c.x + r.x) / W, y: (c.y + r.y) / H)
                 }
+                let roiCenter = moved(CGPoint(x: rect.midX * W, y: rect.midY * H))
+                rect = clampToUnit(CGRect(x: roiCenter.x - rect.width / 2, y: roiCenter.y - rect.height / 2,
+                                          width: rect.width, height: rect.height))
+                if config.anchor == .feature {
+                    let fc = moved(c)
+                    feature = CGRect(x: fc.x - anchorRect.width / 2, y: fc.y - anchorRect.height / 2,
+                                     width: anchorRect.width, height: anchorRect.height)
+                }
+                angle = match.angle
                 score = match.score
                 found = match.score >= config.minScore
             } else if config.anchor == .feature {
@@ -129,8 +150,38 @@ enum ROIProcessor {
         let height = CGFloat(image.height)
         let pixelRect = CGRect(x: rect.minX * width, y: rect.minY * height,
                                width: rect.width * width, height: rect.height * height).integral
-        let cropped = image.cropping(to: pixelRect) ?? image
-        return ROIResult(image: cropped, rect: rect, score: score, found: found, feature: feature)
+        let cropped: CGImage
+        if abs(angle) > 0.001 {
+            cropped = cropRotated(image, rect: pixelRect, angle: angle) ?? image
+        } else {
+            cropped = image.cropping(to: pixelRect) ?? image
+        }
+        return ROIResult(image: cropped, rect: rect, score: score, found: found, feature: feature, angle: angle)
+    }
+
+    /// Dreht einen Vektor (Bildkoordinaten, y nach unten) um `angle` im Uhrzeigersinn.
+    static func rotate(_ v: CGPoint, _ angle: Double) -> CGPoint {
+        let cs = cos(angle), sn = sin(angle)
+        return CGPoint(x: cs * v.x - sn * v.y, y: sn * v.x + cs * v.y)
+    }
+
+    /// Schneidet ein um seinen Mittelpunkt gedrehtes Rechteck aus und richtet es gerade aus.
+    static func cropRotated(_ image: CGImage, rect: CGRect, angle: Double) -> CGImage? {
+        let w = max(1, Int(rect.width)), h = max(1, Int(rect.height))
+        guard let context = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        // CoreGraphics zählt y von unten; dort entspricht eine Drehung im Uhrzeigersinn (y nach unten) rotate(+θ).
+        let H = CGFloat(image.height)
+        let centerBL = CGPoint(x: rect.midX, y: H - rect.midY)
+        context.translateBy(x: CGFloat(w) / 2, y: CGFloat(h) / 2)
+        context.rotate(by: CGFloat(angle))
+        context.translateBy(x: -centerBL.x, y: -centerBL.y)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: H))
+        return context.makeImage()
     }
 
     /// Hält das Rechteck innerhalb des Bildes, ohne seine Größe zu ändern (soweit möglich).
@@ -147,17 +198,22 @@ enum ROIProcessor {
 /// Gerechnet wird auf einem verkleinerten Graustufenbild, damit die Suche schnell bleibt.
 enum TemplateMatcher {
     struct Match {
-        /// Verschiebung, normiert auf Bildbreite/-höhe.
+        /// Verschiebung im (zurückgedrehten) Bild, normiert auf Bildbreite/-höhe.
         let dx: Double
         let dy: Double
         /// −1…1, 1 = perfekte Übereinstimmung.
         let score: Double
+        /// Gefundene Drehung im Bogenmaß, im Uhrzeigersinn.
+        var angle: Double = 0
     }
 
     /// Zielgröße der Vorlage in Pixeln. Größer = genauer, aber langsamer.
     private static let templatePixels = 3000.0
 
-    static func match(reference: CGImage, current: CGImage, roi: CGRect, margin: Double) -> Match? {
+    /// Sucht die Vorlage (Bereich `roi` im Referenzbild) im aktuellen Bild.
+    /// Bei `maxAngle > 0` wird das aktuelle Bild probeweise um den Vorlagen-Mittelpunkt zurückgedreht,
+    /// erst grob, dann fein um den besten Winkel.
+    static func match(reference: CGImage, current: CGImage, roi: CGRect, margin: Double, maxAngle: Double = 0) -> Match? {
         let fullW = Double(current.width)
         let fullH = Double(current.height)
         let roiArea = roi.width * fullW * roi.height * fullH
@@ -165,10 +221,7 @@ enum TemplateMatcher {
         let w = max(16, Int(fullW / scale))
         let h = max(16, Int(fullH / scale))
 
-        guard
-            let ref = gray(reference, width: w, height: h),
-            let cur = gray(current, width: w, height: h)
-        else { return nil }
+        guard let ref = gray(reference, width: w, height: h) else { return nil }
 
         let tx = Int((roi.minX * Double(w)).rounded())
         let ty = Int((roi.minY * Double(h)).rounded())
@@ -196,6 +249,49 @@ enum TemplateMatcher {
         // Eine einfarbige ROI hat keine Struktur, die man wiederfinden könnte.
         guard templateEnergy > 1e-6 else { return nil }
 
+        let mx = max(1, Int(margin * Double(w)))
+        let my = max(1, Int(margin * Double(h)))
+        let center = CGPoint(x: Double(tx) + Double(tw) / 2, y: Double(ty) + Double(th) / 2)
+
+        func search(_ angle: Double) -> Match? {
+            let img: [UInt8]?
+            if abs(angle) < 1e-6 {
+                img = gray(current, width: w, height: h)
+            } else {
+                img = grayRotated(current, width: w, height: h, angle: angle, center: center)
+            }
+            guard let cur = img else { return nil }
+            guard let r = ncc(cur, w: w, h: h, template: template, templateEnergy: templateEnergy,
+                              tx: tx, ty: ty, tw: tw, th: th, mx: mx, my: my) else { return nil }
+            return Match(dx: Double(r.dx) / Double(w), dy: Double(r.dy) / Double(h), score: r.score, angle: angle)
+        }
+
+        guard maxAngle > 1e-6 else { return search(0) }
+
+        // Grob: Schrittweite 2 … 6 Grad, fein: 1 Grad um den besten Winkel.
+        let deg = Double.pi / 180
+        let coarse = min(6, max(2, maxAngle / deg / 8)) * deg
+        var best: Match?
+        var a = -maxAngle
+        while a <= maxAngle + 1e-9 {
+            if let m = search(a), m.score > (best?.score ?? -2) { best = m }
+            a += coarse
+        }
+        if let b = best {
+            var f = b.angle - coarse + deg
+            while f < b.angle + coarse - 1e-9 {
+                if abs(f - b.angle) > 1e-9, abs(f) <= maxAngle + 1e-9,
+                   let m = search(f), m.score > (best?.score ?? -2) { best = m }
+                f += deg
+            }
+        }
+        return best
+    }
+
+    /// Normierte Kreuzkorrelation der Vorlage im Suchbereich (Verschiebung in Pixeln des kleinen Bildes).
+    private static func ncc(_ cur: [UInt8], w: Int, h: Int, template: [Double], templateEnergy: Double,
+                            tx: Int, ty: Int, tw: Int, th: Int, mx: Int, my: Int) -> (dx: Int, dy: Int, score: Double)? {
+        let n = tw * th
         // Integralbilder für schnelle Fenstersummen.
         let iw = w + 1
         var sum = [Double](repeating: 0, count: iw * (h + 1))
@@ -212,12 +308,9 @@ enum TemplateMatcher {
             }
         }
 
-        let mx = max(1, Int(margin * Double(w)))
-        let my = max(1, Int(margin * Double(h)))
         var bestScore = -2.0
         var bestDX = 0
         var bestDY = 0
-
         cur.withUnsafeBufferPointer { image in
             template.withUnsafeBufferPointer { tpl in
                 for dy in -my...my {
@@ -254,9 +347,29 @@ enum TemplateMatcher {
                 }
             }
         }
-
         guard bestScore > -2 else { return nil }
-        return Match(dx: Double(bestDX) / Double(w), dy: Double(bestDY) / Double(h), score: bestScore)
+        return (bestDX, bestDY, bestScore)
+    }
+
+    /// Wie `gray`, aber um `center` (Pixel des kleinen Bildes, y nach unten) zurückgedreht:
+    /// Ein Inhalt, der um `angle` im Uhrzeigersinn gedreht liegt, erscheint danach gerade.
+    static func grayRotated(_ image: CGImage, width: Int, height: Int, angle: Double, center: CGPoint) -> [UInt8]? {
+        var buffer = [UInt8](repeating: 0, count: width * height)
+        let ok = buffer.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return false }
+            context.interpolationQuality = .medium
+            // Puffer-Zeile 0 ist die oberste Bildzeile; CoreGraphics rechnet mit y von unten.
+            let c = CGPoint(x: center.x, y: CGFloat(height) - center.y)
+            context.translateBy(x: c.x, y: c.y)
+            context.rotate(by: CGFloat(angle))
+            context.translateBy(x: -c.x, y: -c.y)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return ok ? buffer : nil
     }
 
     /// Zeichnet das Bild verkleinert in einen 8-Bit-Graustufenpuffer. Zeile 0 ist die oberste Bildzeile.

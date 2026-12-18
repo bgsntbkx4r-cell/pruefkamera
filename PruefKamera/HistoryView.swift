@@ -95,19 +95,19 @@ struct HistoryDetail: View {
                         if showHeatmap, let ratios = history.heatmap(record), image.size.height > 0 {
                             HeatmapOverlay(ratios: ratios,
                                            region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1),
-                                           aspect: image.size.width / image.size.height)
+                                           aspect: image.size.width / image.size.height, angle: record.roiAngle ?? 0)
                         }
                         if let feature = record.featureRect, image.size.height > 0 {
                             ROIOverlay(rect: .constant(feature), color: .cyan, editable: false,
-                                       aspect: image.size.width / image.size.height)
+                                       aspect: image.size.width / image.size.height, angle: record.roiAngle ?? 0)
                         }
                         if let rect = record.roiRect, image.size.height > 0 {
                             ROIOverlay(rect: .constant(rect), color: record.verdict.color, editable: false,
-                                       aspect: image.size.width / image.size.height)
+                                       aspect: image.size.width / image.size.height, angle: record.roiAngle ?? 0)
                         }
                         if let defect = record.defectRect, image.size.height > 0 {
                             ROIOverlay(rect: .constant(defect), color: .red, editable: false,
-                                       aspect: image.size.width / image.size.height)
+                                       aspect: image.size.width / image.size.height, angle: record.roiAngle ?? 0)
                         }
                     }
                     .overlay(alignment: .topTrailing) {

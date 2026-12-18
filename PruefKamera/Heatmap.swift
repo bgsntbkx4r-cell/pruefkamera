@@ -10,6 +10,8 @@ struct HeatmapOverlay: View {
     let region: CGRect
     var aspect: CGFloat = CameraModel.frameAspect
     var opacity: Double = 0.5
+    /// Drehung der ROI (Bogenmaß, im Uhrzeigersinn).
+    var angle: Double = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -23,6 +25,7 @@ struct HeatmapOverlay: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: r.width, height: r.height)
+                    .rotationEffect(.radians(angle))
                     .position(x: r.midX, y: r.midY)
                     .opacity(opacity)
                     .blendMode(.normal)

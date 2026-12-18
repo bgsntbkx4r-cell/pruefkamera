@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastROI: CGRect?
     /// Gefundenes Positions-Merkmal der letzten Prüfung.
     @Published private(set) var lastFeature: CGRect?
+    /// Gefundene Drehung der letzten Prüfung (Bogenmaß).
+    @Published private(set) var lastAngle: Double = 0
     /// Heatmap der letzten Prüfung (grob 3 × 3 oder fein), relativ zur Schwelle.
     @Published private(set) var lastHeatmap: [Double]?
     @Published private(set) var isBusy = false
@@ -146,6 +148,8 @@ final class AppModel: ObservableObject {
                 defectRect: verdict == .nio
                     ? (result.worstPoint.map { Self.defectRect(point: $0, roi: roiResult.rect) }
                         ?? Self.defectRect(tile: result.worstTile, roi: roiResult.rect))
+                        .map { Self.rotate($0, about: roiResult.rect, angle: roiResult.angle,
+                                           width: Double(image.width), height: Double(image.height)) }
                     : nil,
                 belowMinimum: belowMinimum ? true : nil,
                 unknown: unknown ? true : nil,
@@ -155,7 +159,8 @@ final class AppModel: ObservableObject {
                 tool: tool.rawValue,
                 featureRect: roiResult.feature,
                 anomalyArea: result.area,
-                minArea: result.area != nil ? patchCalibration?.minCells.map { Double($0) / Double(max(1, (patchCalibration?.grid ?? 1) * (patchCalibration?.grid ?? 1))) } : nil
+                minArea: result.area != nil ? patchCalibration?.minCells.map { Double($0) / Double(max(1, (patchCalibration?.grid ?? 1) * (patchCalibration?.grid ?? 1))) } : nil,
+                roiAngle: abs(roiResult.angle) > 0.001 ? roiResult.angle : nil
             )
             count(verdict)
             history.add(record, image: AppSettings.saveImages ? image : nil,
@@ -165,6 +170,7 @@ final class AppModel: ObservableObject {
             lastImage = UIImage(cgImage: image)
             lastROI = roiResult.rect
             lastFeature = roiResult.feature
+            lastAngle = roiResult.angle
             if roiResult.found {
                 error = nil
             } else {
@@ -189,6 +195,7 @@ final class AppModel: ObservableObject {
         lastImage = nil
         lastROI = nil
         lastFeature = nil
+        lastAngle = 0
         lastHeatmap = nil
         saveStats()
     }
@@ -250,6 +257,7 @@ final class AppModel: ObservableObject {
         roi.setReference(image)
         lastROI = nil
         lastFeature = nil
+        lastAngle = 0
         error = nil
         info = "Referenzbild gespeichert."
     }
@@ -265,6 +273,15 @@ final class AppModel: ObservableObject {
         let base = roi ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         let grid = Classifier.grid
         return Classifier.tileRect(row: tile / grid, col: tile % grid, grid: grid, in: base)
+    }
+
+    /// Dreht die Lage eines Rechtecks um den Mittelpunkt der ROI (Größe bleibt, Anzeige dreht mit).
+    nonisolated static func rotate(_ r: CGRect, about roi: CGRect?, angle: Double, width: Double, height: Double) -> CGRect {
+        guard let roi, abs(angle) > 0.001 else { return r }
+        let v = CGPoint(x: (r.midX - roi.midX) * width, y: (r.midY - roi.midY) * height)
+        let m = ROIProcessor.rotate(v, angle)
+        return CGRect(x: roi.midX + m.x / width - r.width / 2, y: roi.midY + m.y / height - r.height / 2,
+                      width: r.width, height: r.height)
     }
 
     /// Bereich um die auffälligste Stelle (normiert innerhalb der ROI) als Rechteck im Gesamtbild.

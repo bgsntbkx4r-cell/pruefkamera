@@ -36,6 +36,8 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     /// Flächen-Regel: größte auffällige Fläche und Mindestfläche (Anteil der ROI).
     var anomalyArea: Double? = nil
     var minArea: Double? = nil
+    /// Drehung der ROI (Bogenmaß, im Uhrzeigersinn), falls die Nachführung eine Drehung gefunden hat.
+    var roiAngle: Double? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

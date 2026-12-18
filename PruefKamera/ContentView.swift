@@ -35,7 +35,8 @@ struct ContentView: View {
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
                     if mode == .inspect, showHeatmap, let record = model.lastRecord, let ratios = model.lastHeatmap {
-                        HeatmapOverlay(ratios: ratios, region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1))
+                        HeatmapOverlay(ratios: ratios, region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1),
+                                       angle: record.roiAngle ?? 0)
                     }
                     roiLayer
                     if mode == .inspect, model.lastRecord != nil, model.lastHeatmap != nil {
@@ -128,12 +129,12 @@ extension ContentView {
                 }
             case .inspect:
                 if let found = model.lastROI, let verdict = model.lastRecord?.verdict {
-                    ROIOverlay(rect: .constant(found), color: verdict.color, editable: false)
+                    ROIOverlay(rect: .constant(found), color: verdict.color, editable: false, angle: model.lastAngle)
                     if usesFeature, let feature = model.lastFeature {
-                        ROIOverlay(rect: .constant(feature), color: .cyan, editable: false)
+                        ROIOverlay(rect: .constant(feature), color: .cyan, editable: false, angle: model.lastAngle)
                     }
                     if let defect = model.lastRecord?.defectRect {
-                        ROIOverlay(rect: .constant(defect), color: .red, editable: false)
+                        ROIOverlay(rect: .constant(defect), color: .red, editable: false, angle: model.lastAngle)
                     }
                 } else {
                     ROIOverlay(rect: .constant(roi.config.rect), color: .yellow, editable: false)

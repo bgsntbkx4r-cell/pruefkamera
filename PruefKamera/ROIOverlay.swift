@@ -8,6 +8,8 @@ struct ROIOverlay: View {
     var editable: Bool
     /// Breite / Höhe des angezeigten Bildes.
     var aspect: CGFloat = CameraModel.frameAspect
+    /// Drehung um den Mittelpunkt (Bogenmaß, im Uhrzeigersinn), nur zur Anzeige.
+    var angle: Double = 0
 
     @State private var dragStart: CGRect?
 
@@ -25,6 +27,7 @@ struct ROIOverlay: View {
                         Rectangle().stroke(color, style: StrokeStyle(lineWidth: 3, dash: editable ? [10, 5] : []))
                     )
                     .frame(width: r.width, height: r.height)
+                    .rotationEffect(.radians(angle))
                     .position(x: r.midX, y: r.midY)
                     .gesture(moveGesture(frame))
 
@@ -108,6 +111,14 @@ struct ROIPanel: View {
                             Slider(value: $roi.config.minScore, in: 0.2...0.95, step: 0.05)
                         }
                     }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(roi.config.maxRotation > 0
+                             ? "Drehung suchen ± \(Int(roi.config.maxRotation))°"
+                             : "Drehung suchen: aus (nur Verschiebung)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Slider(value: $roi.config.maxRotation, in: 0...180, step: 5)
+                    }
                 }
 
                 Button {
@@ -136,9 +147,12 @@ struct ROIPanel: View {
     private var hint: String {
         var text = "Leg ein Teil in Normallage, zieh den gelben Rahmen um den Prüfbereich und nimm das Referenzbild auf."
         if roi.config.tracking && roi.config.anchor == .feature {
-            text += " Zieh den blauen Rahmen um ein Merkmal, das bei iO und niO gleich aussieht, z. B. eine Kante, Bohrung oder Beschriftung. Die App sucht bei jeder Prüfung dieses Merkmal und schiebt die ROI um dieselbe Strecke mit (nur Verschiebung, keine Drehung). Das Referenzbild darf dann auch ein niO-Teil sein."
+            text += " Zieh den blauen Rahmen um ein Merkmal, das bei iO und niO gleich aussieht, z. B. eine Kante, Bohrung oder Beschriftung. Die App sucht bei jeder Prüfung dieses Merkmal und schiebt die ROI um dieselbe Strecke mit. Das Referenzbild darf dann auch ein niO-Teil sein."
         } else if roi.config.tracking {
-            text += " Die App sucht den Inhalt der ROI dann bei jeder Prüfung im Suchbereich und schiebt den Rahmen mit (nur Verschiebung, keine Drehung). Dafür sollte das Referenzbild ein iO-Teil sein."
+            text += " Die App sucht den Inhalt der ROI dann bei jeder Prüfung im Suchbereich und schiebt den Rahmen mit. Dafür sollte das Referenzbild ein iO-Teil sein."
+        }
+        if roi.config.tracking && roi.config.maxRotation > 0 {
+            text += " Mit „Drehung suchen“ findet die App auch gedrehte Teile, dreht die ROI mit und richtet das Prüfbild gerade aus. Ein großer Winkelbereich kostet Prüfzeit."
         }
         if !classifier.samples.isEmpty {
             text += " Nach einer Änderung der ROI bitte die Teile neu anlernen."
