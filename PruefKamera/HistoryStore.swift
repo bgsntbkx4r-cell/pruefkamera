@@ -38,6 +38,10 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var minArea: Double? = nil
     /// Drehung der ROI (Bogenmaß, im Uhrzeigersinn), falls die Nachführung eine Drehung gefunden hat.
     var roiAngle: Double? = nil
+    /// KI-Sprachmodell: Begründung, Variante („Anweisung“ / „mit N Beispielen“) und Fehlermeldung.
+    var llmReason: String? = nil
+    var llmMode: String? = nil
+    var llmError: String? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

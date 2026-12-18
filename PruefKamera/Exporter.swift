@@ -36,7 +36,7 @@ enum Exporter {
         }
 
         // Historie
-        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild;heatmap"]
+        var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild;heatmap;ki_variante;ki_begruendung;ki_fehler"]
         var heatWrites: [(Data, URL)] = []
         for record in history.records {
             var heat = ""
@@ -56,7 +56,7 @@ enum Exporter {
             historyRows.append([
                 iso(record.date), record.verdict.rawValue, record.tool ?? "", num(record.confidence), "\(record.durationMs)", record.source,
                 flag(record.unknown), flag(record.belowMinimum), num(record.minIOConfidence),
-                num(record.anomalyScore), num(record.threshold), num(record.matchScore), image, heat,
+                num(record.anomalyScore), num(record.threshold), num(record.matchScore), image, heat, record.llmMode ?? "", csv(record.llmReason), csv(record.llmError),
             ].joined(separator: ";"))
         }
 
@@ -124,7 +124,7 @@ enum Exporter {
         let defaults = UserDefaults.standard
         var settings: [String: Any] = [:]
         let keys = [
-            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.patchAreaRule, AppSettings.Key.patchFactor, AppSettings.Key.patchMinArea, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
+            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.patchAreaRule, AppSettings.Key.patchFactor, AppSettings.Key.patchMinArea, AppSettings.Key.llmServer, AppSettings.Key.llmModel, AppSettings.Key.llmSystem, AppSettings.Key.llmPrompt, AppSettings.Key.llmExamples, AppSettings.Key.llmExampleCount, AppSettings.Key.llmImageSize, AppSettings.Key.llmTimeout, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
             AppSettings.Key.lensPosition, AppSettings.Key.torchOn, AppSettings.Key.torchLevel,
             AppSettings.Key.tolerance, AppSettings.Key.minIOConfidence, AppSettings.Key.unknownCheck,
             AppSettings.Key.unknownTolerance, AppSettings.Key.fifoMax, AppSettings.Key.saveImages,
@@ -218,6 +218,11 @@ enum Exporter {
     private static func num(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "" }
         return String(format: "%.4f", value)
+    }
+
+    /// Text für die CSV: ohne Semikolon und Zeilenumbruch.
+    private static func csv(_ text: String?) -> String {
+        (text ?? "").replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "\n", with: " ")
     }
 
     private static func flag(_ value: Bool?) -> String {

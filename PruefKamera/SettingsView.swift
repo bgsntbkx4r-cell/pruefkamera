@@ -59,6 +59,9 @@ struct SettingsView: View {
                 if toolRaw == InspectionTool.patch.rawValue {
                     PatchSettingsSection()
                 }
+                if toolRaw == InspectionTool.llm.rawValue {
+                    LLMSettingsSection()
+                }
 
                 if toolRaw == InspectionTool.classifier.rawValue {
                     Section {

@@ -11,6 +11,8 @@ enum InspectionTool: String, CaseIterable, Identifiable {
     case classifier
     /// Anomalie je Bildstelle mit Bildnetz (PatchCore-Prinzip), mit feiner Heatmap (ab Version 0.11).
     case patch
+    /// Bild-Sprachmodell auf dem PC (LM Studio) mit Prüfanweisung in normaler Sprache (ab Version 0.15).
+    case llm
 
     var id: String { rawValue }
 
@@ -19,6 +21,7 @@ enum InspectionTool: String, CaseIterable, Identifiable {
         case .anomaly: return "Anomalie"
         case .classifier: return "Klassifizierung (trainiert)"
         case .patch: return "Anomalie fein (Heatmap)"
+        case .llm: return "KI-Sprachmodell (PC)"
         }
     }
 }

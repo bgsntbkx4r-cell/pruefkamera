@@ -65,6 +65,9 @@ final class AppModel: ObservableObject {
             return nil
         }
         let tool = AppSettings.tool
+        if tool == .llm {
+            return await triggerLLM(image: image, start: start, source: source)
+        }
         let calibration = classifier.calibration
         let known = classifier.knownCalibration
         let unknownCheck = AppSettings.unknownCheck
@@ -181,6 +184,81 @@ final class AppModel: ObservableObject {
             self.error = error.localizedDescription
             return nil
         }
+    }
+
+    /// Prüfung mit dem Bild-Sprachmodell auf dem PC.
+    private func triggerLLM(image: CGImage, start: Date, source: String) async -> InspectionRecord? {
+        let server = AppSettings.llmServer
+        guard !server.isEmpty else {
+            error = "Bitte in den Einstellungen die Adresse des KI-Servers eintragen."
+            return nil
+        }
+        let roiConfig = roi.config
+        let reference = roi.reference
+        let size = CGFloat(AppSettings.llmImageSize)
+        var examples: [LLMExample] = []
+        if AppSettings.llmExamples {
+            let n = AppSettings.llmExampleCount
+            for label in [Verdict.io, Verdict.nio] {
+                for sample in classifier.samples.filter({ $0.label == label }).suffix(n) {
+                    if let img = Classifier.loadImage(classifier.trainingImageURL(sample)),
+                       let data = LLMClient.jpeg(img, maxSide: size) {
+                        examples.append(LLMExample(label: label, jpeg: data))
+                    }
+                }
+            }
+        }
+        let mode = examples.isEmpty ? "Anweisung" : "Anweisung + \(examples.count) Beispiele"
+
+        let roiResult = await Task.detached(priority: .userInitiated) {
+            ROIProcessor.apply(image, config: roiConfig, reference: reference)
+        }.value
+
+        var verdict: Verdict = .nio
+        var confidence = 1.0
+        var reason: String?
+        var llmError: String?
+        if !roiResult.found {
+            reason = "Teil im Suchbereich nicht gefunden."
+        } else if let jpeg = LLMClient.jpeg(roiResult.image, maxSide: size) {
+            do {
+                let answer = try await LLMClient.inspect(
+                    image: jpeg, server: server, model: AppSettings.llmModel, system: AppSettings.llmSystem,
+                    prompt: AppSettings.llmPrompt, examples: examples, timeout: AppSettings.llmTimeout)
+                verdict = answer.verdict
+                confidence = max(0.5, answer.confidence)
+                reason = answer.reason
+            } catch {
+                llmError = error.localizedDescription
+                reason = "Keine KI-Antwort, deshalb niO."
+            }
+        } else {
+            llmError = "Bild konnte nicht verpackt werden."
+        }
+
+        let minIO = AppSettings.minIOConfidence
+        let belowMinimum = verdict == .io && confidence < minIO
+        if belowMinimum { verdict = .nio }
+        let durationMs = Int(Date().timeIntervalSince(start) * 1000)
+        let record = InspectionRecord(
+            id: UUID(), date: Date(), verdict: verdict, confidence: confidence, durationMs: durationMs,
+            source: source, hasImage: AppSettings.saveImages,
+            roiRect: roiResult.rect, matchScore: roiResult.score,
+            belowMinimum: belowMinimum ? true : nil, minIOConfidence: minIO,
+            tool: InspectionTool.llm.rawValue, featureRect: roiResult.feature,
+            roiAngle: abs(roiResult.angle) > 0.001 ? roiResult.angle : nil,
+            llmReason: reason, llmMode: mode, llmError: llmError
+        )
+        count(verdict)
+        history.add(record, image: AppSettings.saveImages ? image : nil)
+        lastHeatmap = nil
+        lastRecord = record
+        lastImage = UIImage(cgImage: image)
+        lastROI = roiResult.rect
+        lastFeature = roiResult.feature
+        lastAngle = roiResult.angle
+        error = llmError ?? (roiResult.found ? nil : "Teil im Suchbereich nicht gefunden (Übereinstimmung \(AppModel.percent(roiResult.score))).")
+        return record
     }
 
     private func count(_ verdict: Verdict) {

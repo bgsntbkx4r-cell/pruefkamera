@@ -223,6 +223,9 @@ struct ResultBanner: View {
 extension ResultBanner {
     static func detail(_ record: InspectionRecord) -> String {
         let confidence = Int((record.confidence * 100).rounded())
+        if let reason = record.llmReason, !reason.isEmpty {
+            return "\(reason) · Sicherheit \(confidence) % · \(record.durationMs) ms"
+        }
         if record.unknown == true {
             return "Unbekannt: ähnelt keinem angelernten Teil · \(record.durationMs) ms"
         }
@@ -410,6 +413,10 @@ struct TeachPanel: View {
                 TrainingRow()
             } else if toolRaw == InspectionTool.patch.rawValue {
                 QualityRow(fine: true)
+            } else if toolRaw == InspectionTool.llm.rawValue {
+                Text("Das KI-Sprachmodell braucht kein Anlernen. Angelernte Teile dienen nur als Beispielbilder, wenn „Beispielbilder mitschicken“ eingeschaltet ist.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else {
                 QualityRow()
             }

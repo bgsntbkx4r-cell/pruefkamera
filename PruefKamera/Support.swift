@@ -28,6 +28,14 @@ enum AppSettings {
         static let patchAreaRule = "patchAreaRule"
         static let patchFactor = "patchFactor"
         static let patchMinArea = "patchMinArea"
+        static let llmServer = "llmServer"
+        static let llmModel = "llmModel"
+        static let llmSystem = "llmSystem"
+        static let llmPrompt = "llmPrompt"
+        static let llmExamples = "llmExamples"
+        static let llmExampleCount = "llmExampleCount"
+        static let llmImageSize = "llmImageSize"
+        static let llmTimeout = "llmTimeout"
     }
 
     static func registerDefaults() {
@@ -55,6 +63,14 @@ enum AppSettings {
             Key.patchAreaRule: true,
             Key.patchFactor: 1.1,
             Key.patchMinArea: 0.002,
+            Key.llmServer: "",
+            Key.llmModel: "qwen2.5-vl-7b-instruct",
+            Key.llmSystem: LLMClient.defaultSystem,
+            Key.llmPrompt: LLMClient.defaultPrompt,
+            Key.llmExamples: false,
+            Key.llmExampleCount: 1,
+            Key.llmImageSize: 768,
+            Key.llmTimeout: 15.0,
         ])
     }
 
@@ -87,6 +103,14 @@ enum AppSettings {
     static var patchFactor: Double { min(max(UserDefaults.standard.double(forKey: Key.patchFactor), 0.8), 3) }
     /// Mindestfläche der Flächen-Regel als Anteil der ROI.
     static var patchMinArea: Double { min(max(UserDefaults.standard.double(forKey: Key.patchMinArea), 0.0002), 0.05) }
+    static var llmServer: String { UserDefaults.standard.string(forKey: Key.llmServer) ?? "" }
+    static var llmModel: String { UserDefaults.standard.string(forKey: Key.llmModel) ?? "" }
+    static var llmSystem: String { UserDefaults.standard.string(forKey: Key.llmSystem) ?? LLMClient.defaultSystem }
+    static var llmPrompt: String { UserDefaults.standard.string(forKey: Key.llmPrompt) ?? LLMClient.defaultPrompt }
+    static var llmExamples: Bool { UserDefaults.standard.bool(forKey: Key.llmExamples) }
+    static var llmExampleCount: Int { min(max(UserDefaults.standard.integer(forKey: Key.llmExampleCount), 1), 3) }
+    static var llmImageSize: Int { max(256, UserDefaults.standard.integer(forKey: Key.llmImageSize)) }
+    static var llmTimeout: Double { max(3, UserDefaults.standard.double(forKey: Key.llmTimeout)) }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }
 
