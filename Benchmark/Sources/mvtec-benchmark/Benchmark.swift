@@ -298,7 +298,10 @@ func markdown(_ results: [CategoryResult], options: Options, augmentationNames: 
 
     for r in results {
         var row = "| \(r.category) | \(r.trainGood) | \(r.testGood)/\(r.testDefect) |"
-        for a in r.anomaly { row += " \(percent(a.auroc)) | \(percent(a.accuracyDefaultThreshold)) |" }
+        for k in options.shots.indices {
+            let a = r.anomaly.indices.contains(k) ? r.anomaly[k] : nil
+            row += " \(percent(a?.auroc)) | \(percent(a?.accuracyDefaultThreshold)) |"
+        }
         if options.classifier { row += " \(percent(r.classifier?.auroc)) | \(percent(r.classifier?.accuracy)) |" }
         if hasPatch {
             for k in options.shots.indices {
