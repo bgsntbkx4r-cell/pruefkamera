@@ -35,6 +35,9 @@ public struct Classification {
     public let threshold: Double
     /// Auffälligstes Rasterfeld (0 … grid²−1), nil wenn die ganze ROI am auffälligsten war.
     public let worstTile: Int?
+    /// Abweichung je Rasterfeld (zeilenweise), geteilt durch die Schwelle: 1 = genau auf der Schwelle.
+    /// Grundlage der Heatmap; nil, wenn nicht berechnet.
+    public var tileRatios: [Double]? = nil
 }
 
 /// Wie gut sich die angelernten Teile trennen lassen (Kreuzvalidierung).
@@ -198,8 +201,15 @@ public enum AnomalyEngine {
     }
 
     public static func score(_ query: PrintSet, reference: [PrintSet], spread: [Double]) throws -> (score: Double, worst: Int) {
+        let detail = try scoreDetail(query, reference: reference, spread: spread)
+        return (detail.score, detail.worst)
+    }
+
+    /// Wie score, liefert zusätzlich den normierten Abweichungswert jedes Feldes (Index 0 = ganze ROI).
+    public static func scoreDetail(_ query: PrintSet, reference: [PrintSet], spread: [Double]) throws -> (score: Double, worst: Int, fields: [Double]) {
         var worstScore = 0.0
         var worst = 0
+        var fields: [Double] = []
         for t in query.indices {
             var nearest = Double.infinity
             for ref in reference {
@@ -207,22 +217,24 @@ public enum AnomalyEngine {
                 nearest = min(nearest, d)
             }
             let normalized = nearest / spread[t]
+            fields.append(normalized)
             if normalized > worstScore {
                 worstScore = normalized
                 worst = t
             }
         }
-        return (worstScore, worst)
+        return (worstScore, worst, fields)
     }
 
     public static func classify(_ query: PrintSet, calibration: Calibration) throws -> Classification {
-        let (value, worst) = try score(query, reference: calibration.ioReference, spread: calibration.spread)
+        let (value, worst, fields) = try scoreDetail(query, reference: calibration.ioReference, spread: calibration.spread)
         let threshold = calibration.threshold
         let verdict: Verdict = value <= threshold ? .io : .nio
         let margin = abs(value - threshold) / max(threshold, 1e-6)
         let confidence = 0.5 + 0.5 * min(1, margin / 0.5)
+        let ratios = fields.dropFirst().map { $0 / max(threshold, 1e-6) }
         return Classification(verdict: verdict, confidence: confidence, score: value, threshold: threshold,
-                              worstTile: worst == 0 ? nil : worst - 1)
+                              worstTile: worst == 0 ? nil : worst - 1, tileRatios: Array(ratios))
     }
 
     static func distance(_ a: VNFeaturePrintObservation, _ b: VNFeaturePrintObservation) throws -> Double {

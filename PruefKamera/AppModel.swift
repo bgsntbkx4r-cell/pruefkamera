@@ -60,7 +60,8 @@ final class AppModel: ObservableObject {
         }
         let tool = AppSettings.tool
         let calibration = classifier.calibration
-        let known = AppSettings.unknownCheck ? classifier.knownCalibration : nil
+        let known = classifier.knownCalibration
+        let unknownCheck = AppSettings.unknownCheck
         let trainedModel = trainer.model
         switch tool {
         case .anomaly where calibration == nil:
@@ -87,14 +88,18 @@ final class AppModel: ObservableObject {
                 if tool == .classifier, let trainedModel {
                     // Bekannt-Prüfung: Ähnelt das Bild keinem angelernten Teil, ist es niO („Unbekannt“),
                     // egal was der Klassifikator sagt. Er kennt nur seine zwei Klassen.
+                    // Auch ohne Bekannt-Prüfung berechnet: liefert die Heatmap.
+                    var gate: Classification?
                     if let known {
                         let prints = try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid)
-                        let gate = try Classifier.classify(prints, calibration: known)
-                        if gate.verdict == .nio {
+                        gate = try Classifier.classify(prints, calibration: known)
+                        if unknownCheck, let gate, gate.verdict == .nio {
                             return (gate, roiResult, true)
                         }
                     }
-                    return (try Trainer.classify(roiResult.image, model: trainedModel), roiResult, false)
+                    var result = try Trainer.classify(roiResult.image, model: trainedModel)
+                    result.tileRatios = gate?.tileRatios
+                    return (result, roiResult, false)
                 }
                 guard let calibration else { throw AppError(message: "Nicht angelernt.") }
                 let prints = try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid)
@@ -123,6 +128,7 @@ final class AppModel: ObservableObject {
                 defectRect: verdict == .nio ? Self.defectRect(tile: result.worstTile, roi: roiResult.rect) : nil,
                 belowMinimum: belowMinimum ? true : nil,
                 unknown: unknown ? true : nil,
+                heatmap: result.tileRatios,
                 minIOConfidence: minIO
             )
             count(verdict)

@@ -24,6 +24,8 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var belowMinimum: Bool? = nil
     /// true: Bild ähnelt keinem angelernten Teil (Bekannt-Prüfung) → niO.
     var unknown: Bool? = nil
+    /// Abweichung je Rasterfeld relativ zur Schwelle (Heatmap), zeilenweise.
+    var heatmap: [Double]? = nil
     var minIOConfidence: Double? = nil
 }
 

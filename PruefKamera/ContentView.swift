@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var mode: Mode = .inspect
     @State private var showHistory = false
     @State private var showSettings = false
+    @AppStorage(AppSettings.Key.showHeatmap) private var showHeatmap = true
 
     var body: some View {
         NavigationStack {
@@ -33,7 +34,14 @@ struct ContentView: View {
 
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
+                    if mode == .inspect, showHeatmap, let record = model.lastRecord, let ratios = record.heatmap {
+                        HeatmapOverlay(ratios: ratios, region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1))
+                    }
                     roiLayer
+                    if mode == .inspect, model.lastRecord?.heatmap != nil {
+                        HeatmapToggle(isOn: $showHeatmap)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
                     if camera.isLocked {
                         Label("Belichtung fixiert", systemImage: "lock.fill")
                             .font(.caption)

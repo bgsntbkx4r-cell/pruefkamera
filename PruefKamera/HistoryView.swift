@@ -82,6 +82,7 @@ struct HistoryRow: View {
 struct HistoryDetail: View {
     let record: InspectionRecord
     let imageURL: URL
+    @AppStorage(AppSettings.Key.showHeatmap) private var showHeatmap = true
 
     var body: some View {
         VStack(spacing: 12) {
@@ -90,6 +91,11 @@ struct HistoryDetail: View {
                     .resizable()
                     .scaledToFit()
                     .overlay {
+                        if showHeatmap, let ratios = record.heatmap, image.size.height > 0 {
+                            HeatmapOverlay(ratios: ratios,
+                                           region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1),
+                                           aspect: image.size.width / image.size.height)
+                        }
                         if let rect = record.roiRect, image.size.height > 0 {
                             ROIOverlay(rect: .constant(rect), color: record.verdict.color, editable: false,
                                        aspect: image.size.width / image.size.height)
@@ -97,6 +103,11 @@ struct HistoryDetail: View {
                         if let defect = record.defectRect, image.size.height > 0 {
                             ROIOverlay(rect: .constant(defect), color: .red, editable: false,
                                        aspect: image.size.width / image.size.height)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if record.heatmap != nil {
+                            HeatmapToggle(isOn: $showHeatmap)
                         }
                     }
             } else {

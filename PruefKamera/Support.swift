@@ -18,6 +18,7 @@ enum AppSettings {
         static let tool = "tool"
         static let minIOConfidence = "minIOConfidence"
         static let camera = "camera"
+        static let showHeatmap = "showHeatmap"
         static let unknownCheck = "unknownCheck"
         static let unknownTolerance = "unknownTolerance"
         static let zoom = "zoom"
