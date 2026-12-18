@@ -1,0 +1,34 @@
+name: Bildnetz für „Anomalie fein“ erzeugen
+
+# Einmalig bzw. bei Änderungen am Netz auf Knopfdruck. Ergebnis: Release „modell-v1“
+# mit PatchBackbone.mlpackage.zip, das der App-Build herunterlädt.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Werkzeuge installieren
+        run: pip install --quiet "torch==2.5.*" "torchvision==0.20.*" "coremltools==8.*" pillow numpy
+      - name: Umwandeln und testen
+        run: python Model/convert_backbone.py PatchBackbone.mlpackage
+      - name: Als Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ditto -c -k --keepParent PatchBackbone.mlpackage PatchBackbone.mlpackage.zip
+          ls -lh PatchBackbone.mlpackage.zip
+          gh release delete modell-v1 --cleanup-tag -y || true
+          gh release create modell-v1 PatchBackbone.mlpackage.zip \
+            --title "Bildnetz für Anomalie fein (v1)" \
+            --notes "WideResNet-50-2 (torchvision, ImageNet), layer2+3, 256 Kanäle, Core ML. Wird vom App-Build verwendet." \
+            --prerelease
