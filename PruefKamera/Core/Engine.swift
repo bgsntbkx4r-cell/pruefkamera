@@ -74,17 +74,40 @@ public enum FeaturePrinter {
     public static func makeSet(_ image: CGImage, grid: Int = AnomalyEngine.grid) throws -> PrintSet {
         var prints = [try make(image)]
         guard grid > 1 else { return prints }
-        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let w = image.width
+        let h = image.height
         for row in 0..<grid {
             for col in 0..<grid {
-                let rect = AnomalyEngine.tileRect(row: row, col: col, grid: grid, in: bounds).integral
-                guard let tile = image.cropping(to: rect) else {
+                // Ganzzahlige Pixelgrenzen, die exakt im Bild liegen.
+                let x0 = col * w / grid, x1 = (col + 1) * w / grid
+                let y0 = row * h / grid, y1 = (row + 1) * h / grid
+                let rect = CGRect(x: x0, y: y0, width: max(1, x1 - x0), height: max(1, y1 - y0))
+                guard let tile = copyRegion(of: image, rect: rect) else {
                     throw AppError(message: "Bildfeld konnte nicht ausgeschnitten werden.")
                 }
                 prints.append(try make(tile))
             }
         }
         return prints
+    }
+
+    /// Schneidet einen Bereich aus und zeichnet ihn in einen eigenen, zusammenhängenden RGBA-Puffer.
+    /// (Ein bloßer Ausschnitt mit cropping(to:) teilt sich den Speicher mit dem Original.)
+    public static func copyRegion(of image: CGImage, rect: CGRect) -> CGImage? {
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let r = rect.integral.intersection(bounds)
+        guard !r.isNull, r.width >= 1, r.height >= 1 else { return nil }
+        let width = Int(r.width)
+        let height = Int(r.height)
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        // CoreGraphics zählt y von unten: das Bild so verschieben, dass r in den Puffer fällt.
+        let drawRect = CGRect(x: -r.minX, y: r.maxY - CGFloat(image.height), width: CGFloat(image.width), height: CGFloat(image.height))
+        context.draw(image, in: drawRect)
+        return context.makeImage()
     }
 }
 

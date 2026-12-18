@@ -56,6 +56,13 @@ jobs:
           $BIN $COMMON --categories "$CATS" --report
           cat benchmark-results/ergebnis.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Absturzberichte anzeigen
+        if: always()
+        run: |
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -5
+          f=$(ls -t ~/Library/Logs/DiagnosticReports/mvtec-benchmark* 2>/dev/null | head -1)
+          if [ -n "$f" ]; then head -c 12000 "$f"; fi
+
       - name: Ergebnis hochladen
         if: always()
         uses: actions/upload-artifact@v4
