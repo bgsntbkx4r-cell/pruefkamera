@@ -25,6 +25,9 @@ enum AppSettings {
         static let manualFocus = "manualFocus"
         static let lensPosition = "lensPosition"
         static let patchSize = "patchSize"
+        static let patchAreaRule = "patchAreaRule"
+        static let patchFactor = "patchFactor"
+        static let patchMinArea = "patchMinArea"
     }
 
     static func registerDefaults() {
@@ -49,6 +52,9 @@ enum AppSettings {
             Key.manualFocus: false,
             Key.lensPosition: 0.5,
             Key.patchSize: 448,
+            Key.patchAreaRule: true,
+            Key.patchFactor: 1.1,
+            Key.patchMinArea: 0.002,
         ])
     }
 
@@ -75,6 +81,12 @@ enum AppSettings {
         let v = UserDefaults.standard.integer(forKey: Key.patchSize)
         return PatchNet.sizes.contains(v) ? v : 448
     }
+    /// „Anomalie fein“ ohne niO-Teile: Flächen-Regel (Stellen-Schwelle aus allen iO-Stellen + Mindestfläche).
+    static var patchAreaRule: Bool { UserDefaults.standard.bool(forKey: Key.patchAreaRule) }
+    /// Faktor auf die Stellen-Schwelle der Flächen-Regel (größer = weniger empfindlich).
+    static var patchFactor: Double { min(max(UserDefaults.standard.double(forKey: Key.patchFactor), 0.8), 3) }
+    /// Mindestfläche der Flächen-Regel als Anteil der ROI.
+    static var patchMinArea: Double { min(max(UserDefaults.standard.double(forKey: Key.patchMinArea), 0.0002), 0.05) }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }
 

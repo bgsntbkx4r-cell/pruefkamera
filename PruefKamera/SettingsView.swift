@@ -29,6 +29,9 @@ struct SettingsView: View {
     @AppStorage(AppSettings.Key.unknownCheck) private var unknownCheck = true
     @AppStorage(AppSettings.Key.unknownTolerance) private var unknownTolerance = 1.5
     @AppStorage(AppSettings.Key.patchSize) private var patchSize = 448
+    @AppStorage(AppSettings.Key.patchAreaRule) private var patchAreaRule = true
+    @AppStorage(AppSettings.Key.patchFactor) private var patchFactor = 1.1
+    @AppStorage(AppSettings.Key.patchMinArea) private var patchMinArea = 0.002
     @State private var confirmReset = false
     @State private var exportURL: URL?
     @State private var exporting = false
@@ -65,13 +68,24 @@ struct SettingsView: View {
                                 Text("\(grid) × \(grid)\(size == 448 ? " (empfohlen)" : size >= 640 ? " (langsamer)" : "")").tag(size)
                             }
                         }
+                        Toggle("Flächen-Regel (nur iO angelernt)", isOn: $patchAreaRule)
+                        if patchAreaRule {
+                            VStack(alignment: .leading) {
+                                Text("Empfindlichkeit: Faktor \(patchFactor, specifier: "%.2f")")
+                                Slider(value: $patchFactor, in: 0.9...2.0, step: 0.05)
+                            }
+                            VStack(alignment: .leading) {
+                                Text("Mindestfläche \(patchMinArea * 100, specifier: "%.2f") % der ROI")
+                                Slider(value: $patchMinArea, in: 0.0005...0.02, step: 0.0005)
+                            }
+                        }
                         if Classifier.patchNet == nil {
                             Text("Das Bildnetz fehlt in dieser App-Version.").foregroundStyle(.red)
                         }
                     } header: {
                         Text("Anomalie fein")
                     } footer: {
-                        Text("Anzahl der Bildstellen, die einzeln geprüft werden, je Seite der ROI. Feiner findet kleinere Fehler, braucht aber mehr Prüfzeit und Speicher. Nach einer Änderung werden die angelernten Teile automatisch neu analysiert. Die Toleranz unter „Bewertung“ gilt auch hier, wenn keine niO-Teile angelernt sind.")
+                        Text("Anzahl der Bildstellen, die einzeln geprüft werden, je Seite der ROI. Feiner findet kleinere Fehler, braucht aber mehr Prüfzeit und Speicher. Nach einer Änderung werden die angelernten Teile automatisch neu analysiert. Flächen-Regel (empfohlen, wenn nur iO-Teile angelernt sind): Die Schwelle je Stelle kommt aus allen Stellen aller iO-Teile, nicht nur aus dem ungewöhnlichsten Bild. niO erst, wenn eine zusammenhängende Fläche über der Schwelle liegt, die mindestens so groß ist wie die Mindestfläche. Faktor größer = weniger empfindlich. Ohne Flächen-Regel gilt die Toleranz unter „Bewertung“. Sind niO-Teile angelernt, legt die App die Schwelle selbst zwischen iO und niO.")
                     }
                 }
 
@@ -246,6 +260,9 @@ struct SettingsView: View {
             .onChange(of: unknownTolerance) { _, _ in classifier.recalibrate() }
             .onChange(of: toolRaw) { _, _ in classifier.recalibratePatch() }
             .onChange(of: patchSize) { _, _ in classifier.recalibratePatch() }
+            .onChange(of: patchAreaRule) { _, _ in classifier.recalibratePatch() }
+            .onChange(of: patchFactor) { _, _ in classifier.recalibratePatch() }
+            .onChange(of: patchMinArea) { _, _ in classifier.recalibratePatch() }
             .confirmationDialog("Statistik auf 0 setzen?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Zurücksetzen", role: .destructive) { model.resetStats() }
             }

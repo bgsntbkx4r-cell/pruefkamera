@@ -124,7 +124,7 @@ enum Exporter {
         let defaults = UserDefaults.standard
         var settings: [String: Any] = [:]
         let keys = [
-            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
+            AppSettings.Key.tool, AppSettings.Key.patchSize, AppSettings.Key.patchAreaRule, AppSettings.Key.patchFactor, AppSettings.Key.patchMinArea, AppSettings.Key.camera, AppSettings.Key.zoom, AppSettings.Key.manualFocus,
             AppSettings.Key.lensPosition, AppSettings.Key.torchOn, AppSettings.Key.torchLevel,
             AppSettings.Key.tolerance, AppSettings.Key.minIOConfidence, AppSettings.Key.unknownCheck,
             AppSettings.Key.unknownTolerance, AppSettings.Key.fifoMax, AppSettings.Key.saveImages,
@@ -163,7 +163,7 @@ enum Exporter {
         if let p = model.classifier.patchCalibration {
             let q = p.quality
             manifest["anomalie_fein"] = [
-                "raster": p.grid, "eingang_px": p.size, "stellen_gesammelt": p.bank.count, "heatmap_nullpunkt": p.baseline,
+                "raster": p.grid, "eingang_px": p.size, "stellen_gesammelt": p.bank.count, "heatmap_nullpunkt": p.baseline, "mindest_stellen": p.minCells as Any,
                 "richtig": q.correct, "gesamt": q.total, "schwelle": q.threshold,
                 "io_max": q.ioMax, "nio_min": q.nioMin as Any,
             ]

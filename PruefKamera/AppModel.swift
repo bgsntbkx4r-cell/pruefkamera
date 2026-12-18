@@ -153,7 +153,9 @@ final class AppModel: ObservableObject {
                 minIOConfidence: minIO,
                 heatmapGrid: tool == .patch ? result.tileRatios.map { Int(Double($0.count).squareRoot().rounded()) } : nil,
                 tool: tool.rawValue,
-                featureRect: roiResult.feature
+                featureRect: roiResult.feature,
+                anomalyArea: result.area,
+                minArea: result.area != nil ? patchCalibration?.minCells.map { Double($0) / Double(max(1, (patchCalibration?.grid ?? 1) * (patchCalibration?.grid ?? 1))) } : nil
             )
             count(verdict)
             history.add(record, image: AppSettings.saveImages ? image : nil,

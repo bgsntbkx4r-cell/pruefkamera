@@ -33,6 +33,9 @@ struct InspectionRecord: Codable, Identifiable, Hashable {
     var tool: String? = nil
     /// Gefundenes Positions-Merkmal (normiert), falls nach Merkmal nachgeführt wurde.
     var featureRect: CGRect? = nil
+    /// Flächen-Regel: größte auffällige Fläche und Mindestfläche (Anteil der ROI).
+    var anomalyArea: Double? = nil
+    var minArea: Double? = nil
 }
 
 /// FIFO-Speicher: hält höchstens `AppSettings.fifoMax` Einträge.

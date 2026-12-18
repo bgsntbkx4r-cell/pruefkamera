@@ -40,6 +40,8 @@ public struct Classification {
     public var tileRatios: [Double]? = nil
     /// „Anomalie fein“: auffälligste Stelle, normiert innerhalb der ROI (0…1).
     public var worstPoint: CGPoint? = nil
+    /// „Anomalie fein“ mit Flächen-Regel: größte zusammenhängende auffällige Fläche (Anteil der ROI).
+    public var area: Double? = nil
 }
 
 /// Wie gut sich die angelernten Teile trennen lassen (Kreuzvalidierung).

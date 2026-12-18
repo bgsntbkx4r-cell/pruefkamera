@@ -142,6 +142,9 @@ public struct PatchCalibration {
     public let size: Int
     /// Typischer Abweichungswert einer iO-Stelle (Median), Nullpunkt der Heatmap.
     public var baseline: Double = 0
+    /// Flächen-Regel (nur iO angelernt): niO, wenn mindestens so viele zusammenhängende Stellen
+    /// über `threshold` liegen. nil = Regel über den höchsten Wert des Bildes.
+    public var minCells: Int? = nil
     public var grid: Int { PatchNet.grid(forSize: size) }
 }
 
@@ -320,25 +323,24 @@ public enum PatchEngine {
         return maps
     }
 
+    /// Quantil aller iO-Stellen, aus dem die Stellen-Schwelle der Flächen-Regel berechnet wird.
+    public static let areaQuantile = 0.999
+
+    /// - Parameters:
+    ///   - tolerance: Faktor auf die Schwelle, wenn nur iO-Teile angelernt sind.
+    ///   - minArea: Mindestfläche (Anteil der ROI) für die Flächen-Regel; nil = höchster Wert des Bildes zählt.
     public static func calibrate(io: [PatchFeatures], nio: [PatchFeatures], tolerance: Double, size: Int,
+                                 minArea: Double? = nil,
                                  budget: Int = defaultBudget) throws -> PatchCalibration {
         guard io.count >= 2 else {
             throw AppError(message: "Mindestens 2 iO-Teile anlernen, besser 10 oder mehr.")
         }
         let bank = PatchBank(io, budget: budget)
         // Kreuzvalidierung: jedes iO-Teil ohne seine eigenen Stellen, jedes niO-Teil gegen alle.
-        var ioScores = [Double](repeating: 0, count: io.count)
-        var ioMedians = [Double](repeating: 0, count: io.count)
-        ioScores.withUnsafeMutableBufferPointer { out in
-            ioMedians.withUnsafeMutableBufferPointer { med in
-                DispatchQueue.concurrentPerform(iterations: io.count) { i in
-                    let r = scoreMap(io[i], bank: bank, excluding: i)
-                    out[i] = r.score
-                    let sorted = r.map.sorted()
-                    med[i] = sorted.isEmpty ? 0 : Double(sorted[sorted.count / 2])
-                }
-            }
-        }
+        let ioMaps = looMaps(io, bank: bank)
+        let ioScores = ioMaps.map { Double($0.max() ?? 0) }
+        let ioMedians = ioMaps.map { Double(quantile($0, 0.5)) }
+        let grid = io[0].grid
         var nioScores = [Double](repeating: 0, count: nio.count)
         nioScores.withUnsafeMutableBufferPointer { out in
             DispatchQueue.concurrentPerform(iterations: nio.count) { i in
@@ -346,13 +348,27 @@ public enum PatchEngine {
             }
         }
         let ioMax = ioScores.max() ?? 1
+        let baseline = ioMedians.sorted()[ioMedians.count / 2]
+
+        // Nur iO angelernt und Flächen-Regel: Stellen-Schwelle aus ALLEN iO-Stellen (zehntausende Werte)
+        // statt aus dem einen ungewöhnlichsten Bild; niO erst ab einer zusammenhängenden Mindestfläche.
+        if nioScores.isEmpty, let minArea {
+            let cells = grid * grid
+            let minCells = max(1, Int((minArea * Double(cells)).rounded()))
+            let pt = Double(quantile(ioMaps.flatMap { $0 }, areaQuantile)) * max(tolerance, 0.5)
+            let ioBlobs = ioMaps.map { largestBlob($0, grid: grid, threshold: Float(pt)) }
+            let correct = ioBlobs.filter { $0 < minCells }.count
+            let quality = LearnQuality(correct: correct, total: io.count, ioMax: ioMax, nioMin: nil, threshold: pt)
+            return PatchCalibration(bank: bank, threshold: pt, quality: quality, size: size,
+                                    baseline: min(baseline, pt * 0.8), minCells: minCells)
+        }
+
         let threshold = nioScores.isEmpty
             ? ioMax * max(tolerance, 1.0)
             : AnomalyEngine.bestThreshold(io: ioScores, nio: nioScores)
         let correct = ioScores.filter { $0 <= threshold }.count + nioScores.filter { $0 > threshold }.count
         let quality = LearnQuality(correct: correct, total: ioScores.count + nioScores.count,
                                    ioMax: ioMax, nioMin: nioScores.min(), threshold: threshold)
-        let baseline = ioMedians.sorted()[ioMedians.count / 2]
         return PatchCalibration(bank: bank, threshold: threshold, quality: quality, size: size,
                                 baseline: min(baseline, threshold * 0.8))
     }
@@ -360,9 +376,23 @@ public enum PatchEngine {
     public static func classify(_ query: PatchFeatures, calibration: PatchCalibration) -> Classification {
         let (value, map, worst) = scoreMap(query, bank: calibration.bank)
         let threshold = calibration.threshold
-        let verdict: Verdict = value <= threshold ? .io : .nio
+        var verdict: Verdict = value <= threshold ? .io : .nio
         let margin = abs(value - threshold) / max(threshold, 1e-6)
-        let confidence = 0.5 + 0.5 * min(1, margin / 0.5)
+        var confidence = 0.5 + 0.5 * min(1, margin / 0.5)
+        var area: Double?
+        if let minCells = calibration.minCells {
+            let blob = largestBlob(map, grid: query.grid, threshold: Float(threshold))
+            area = Double(blob) / Double(query.count)
+            if blob >= minCells {
+                verdict = .nio
+                confidence = 0.5 + 0.5 * min(1, Double(blob - minCells + 1) / Double(minCells))
+            } else {
+                verdict = .io
+                // Je kleiner die auffällige Fläche und je weiter unter der Schwelle, desto sicherer.
+                let below = value < threshold ? min(1, margin / 0.5) : 0
+                confidence = 0.5 + 0.5 * max(below, 1 - Double(blob) / Double(minCells))
+            }
+        }
         // Heatmap: typische iO-Stelle = 0 (tiefblau), Schwelle = 1. So hebt sich eine Abweichung
         // deutlich vom Hintergrund ab, auch wenn die Schwelle hoch liegt.
         let base = calibration.baseline
@@ -370,8 +400,10 @@ public enum PatchEngine {
         let ratios = map.map { max(0, (Double($0) - base) / span) }
         let g = Double(query.grid)
         let point = CGPoint(x: (Double(worst % query.grid) + 0.5) / g, y: (Double(worst / query.grid) + 0.5) / g)
-        return Classification(verdict: verdict, confidence: confidence, score: value, threshold: threshold,
-                              worstTile: nil, tileRatios: ratios, worstPoint: point)
+        var result = Classification(verdict: verdict, confidence: confidence, score: value, threshold: threshold,
+                                    worstTile: nil, tileRatios: ratios, worstPoint: point)
+        result.area = area
+        return result
     }
 }
 

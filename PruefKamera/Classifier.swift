@@ -192,7 +192,9 @@ final class Classifier: ObservableObject {
             return
         }
         let cached = patchFeatures
-        let tolerance = AppSettings.tolerance
+        let areaRule = AppSettings.patchAreaRule
+        let tolerance = areaRule ? AppSettings.patchFactor : AppSettings.tolerance
+        let minArea: Double? = areaRule ? AppSettings.patchMinArea : nil
         isPreparingPatch = true
         patchTask = Task { [weak self] in
             let (features, result): ([UUID: PatchFeatures], Result<PatchCalibration, Error>) =
@@ -204,7 +206,7 @@ final class Classifier: ObservableObject {
                     }
                     let io = items.filter { $0.0.label == .io }.compactMap { features[$0.0.id] }
                     let nio = items.filter { $0.0.label == .nio }.compactMap { features[$0.0.id] }
-                    let result = Result { try PatchEngine.calibrate(io: io, nio: nio, tolerance: tolerance, size: size) }
+                    let result = Result { try PatchEngine.calibrate(io: io, nio: nio, tolerance: tolerance, size: size, minArea: minArea) }
                     return (features, result)
                 }.value
             guard !Task.isCancelled, let self, size == self.patchFeatureSize else { return }

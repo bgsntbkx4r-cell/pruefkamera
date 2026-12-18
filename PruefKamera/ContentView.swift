@@ -228,6 +228,10 @@ extension ResultBanner {
         if record.belowMinimum == true, let minIO = record.minIOConfidence {
             return "iO-Sicherheit \(confidence) % < \(Int((minIO * 100).rounded())) % · \(record.durationMs) ms"
         }
+        if let area = record.anomalyArea, let minArea = record.minArea {
+            return String(format: "Sicherheit %d %% · auffällige Fläche %.2f %% (niO ab %.2f %%) · %d ms",
+                          confidence, area * 100, minArea * 100, record.durationMs)
+        }
         return "Sicherheit \(confidence) % · \(record.durationMs) ms"
     }
 }
