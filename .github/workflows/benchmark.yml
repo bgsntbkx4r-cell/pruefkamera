@@ -34,7 +34,7 @@ jobs:
         # (gleiche Lizenz CC BY-NC-SA 4.0); geprüft über Prüfsumme bzw. offizielle Bildanzahlen.
         run: |
           df -h .
-          python3 -m pip install --quiet --break-system-packages huggingface_hub || python3 -m pip install --quiet huggingface_hub
+          python3 -m pip install --quiet --break-system-packages huggingface_hub pillow || python3 -m pip install --quiet huggingface_hub pillow
           python3 Benchmark/fetch_mvtec.py "$RUNNER_TEMP/mvtec"
           df -h .
 

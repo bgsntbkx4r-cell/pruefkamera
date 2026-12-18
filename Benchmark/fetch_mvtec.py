@@ -106,6 +106,28 @@ def verify(target):
     return ok
 
 
+def normalize(target):
+    """Wandelt alle Bilder in 8-Bit-RGB-PNG um (einheitliches Format für Vision und Create ML)
+    und gibt die vorgefundenen Formate je Kategorie aus."""
+    from PIL import Image
+
+    for cat in EXPECTED:
+        modes = {}
+        for dirpath, _, files in os.walk(os.path.join(target, cat)):
+            if "ground_truth" in dirpath:
+                continue
+            for f in files:
+                if not f.endswith(".png"):
+                    continue
+                path = os.path.join(dirpath, f)
+                with Image.open(path) as im:
+                    key = f"{im.mode} {im.size[0]}x{im.size[1]} {im.info.get('bits', '')}".strip()
+                    modes[key] = modes.get(key, 0) + 1
+                    rgb = im.convert("RGB")
+                rgb.save(path, format="PNG")
+        print(f"  {cat:12s} Formate vorher: {modes}", flush=True)
+
+
 def main():
     target = sys.argv[1]
     os.makedirs(target, exist_ok=True)
@@ -132,6 +154,7 @@ def main():
                             shutil.move(os.path.join(p, item), target)
                 if verify(target):
                     print("Alle Bildanzahlen stimmen mit dem Original überein.")
+                    normalize(target)
                     return 0
                 print("Bildanzahlen weichen ab, versuche nächste Quelle.")
                 shutil.rmtree(target)
