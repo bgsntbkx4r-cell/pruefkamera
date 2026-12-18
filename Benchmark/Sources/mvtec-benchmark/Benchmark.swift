@@ -28,6 +28,10 @@ struct Options {
     var folds = 3
     var classifier = true
     var augmentation = true
+    /// Merkmale nacheinander statt parallel berechnen (langsamer, aber robuster).
+    var serial = false
+    /// Nur den Bericht aus den vorhandenen ergebnis-<kategorie>.json erzeugen.
+    var reportOnly = false
 
     static func parse() -> Options {
         var o = Options()
@@ -45,6 +49,8 @@ struct Options {
             case "--folds": o.folds = max(2, Int(value()) ?? 3)
             case "--no-classifier": o.classifier = false
             case "--no-augmentation": o.augmentation = false
+            case "--serial": o.serial = true
+            case "--report": o.reportOnly = true
             default: print("Unbekannte Option: \(key)")
             }
         }
@@ -90,11 +96,20 @@ func evenlySpaced<T>(_ items: [T], count: Int) -> [T] {
 }
 
 /// Merkmalsvektoren parallel berechnen.
-func printSets(for urls: [URL]) throws -> [PrintSet] {
+func printSets(for urls: [URL], serial: Bool) throws -> [PrintSet] {
+    if serial {
+        return try urls.map { url in
+            try autoreleasepool {
+                guard let image = loadImage(url) else { throw AppError(message: "Bild nicht lesbar: \(url.path)") }
+                return try FeaturePrinter.makeSet(image)
+            }
+        }
+    }
     var results = [PrintSet?](repeating: nil, count: urls.count)
     var firstError: Error?
     let lock = NSLock()
     DispatchQueue.concurrentPerform(iterations: urls.count) { i in
+        autoreleasepool {
         do {
             guard let image = loadImage(urls[i]) else {
                 throw AppError(message: "Bild nicht lesbar: \(urls[i].path)")
@@ -103,6 +118,7 @@ func printSets(for urls: [URL]) throws -> [PrintSet] {
             lock.lock(); results[i] = set; lock.unlock()
         } catch {
             lock.lock(); if firstError == nil { firstError = error }; lock.unlock()
+        }
         }
     }
     if let firstError { throw firstError }
@@ -274,6 +290,27 @@ struct Benchmark {
             augmentationNames = ["Helligkeit", "Unschärfe", "Rauschen", "Ausschnitt", "Drehung"]
         }
 
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+        if options.reportOnly {
+            var results: [CategoryResult] = []
+            for category in options.categories {
+                let url = options.out.appendingPathComponent("ergebnis-\(category).json")
+                if let data = try? Data(contentsOf: url),
+                   let r = try? JSONDecoder().decode(CategoryResult.self, from: data) {
+                    results.append(r)
+                } else {
+                    log("\(category): kein Ergebnis vorhanden")
+                }
+            }
+            let total = results.reduce(0) { $0 + $1.seconds }
+            let md = markdown(results, options: options, augmentationNames: augmentationNames, totalSeconds: total)
+            try? md.write(to: options.out.appendingPathComponent("ergebnis.md"), atomically: true, encoding: .utf8)
+            print(md)
+            return
+        }
+
         var results: [CategoryResult] = []
         for category in options.categories {
             let catStart = Date()
@@ -299,8 +336,8 @@ struct Benchmark {
                                         testGood: testIsDefect.filter { !$0 }.count,
                                         testDefect: testIsDefect.filter { $0 }.count)
             do {
-                let trainPrints = try printSets(for: trainGood)
-                let testPrints = try printSets(for: testURLs)
+                let trainPrints = try printSets(for: trainGood, serial: options.serial)
+                let testPrints = try printSets(for: testURLs, serial: options.serial)
                 log("  Merkmale berechnet")
                 for shots in options.shots {
                     let a = try runAnomaly(trainPrints: trainPrints, testPrints: testPrints,
@@ -319,13 +356,14 @@ struct Benchmark {
             }
             result.seconds = Date().timeIntervalSince(catStart)
             results.append(result)
+            if let json = try? encoder.encode(result) {
+                try? json.write(to: options.out.appendingPathComponent("ergebnis-\(category).json"))
+            }
 
             // Zwischenstand nach jeder Kategorie schreiben.
             let total = Date().timeIntervalSince(start)
             let md = markdown(results, options: options, augmentationNames: augmentationNames, totalSeconds: total)
             try? md.write(to: options.out.appendingPathComponent("ergebnis.md"), atomically: true, encoding: .utf8)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let json = try? encoder.encode(results) {
                 try? json.write(to: options.out.appendingPathComponent("ergebnis.json"))
             }

@@ -26,6 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Benchmark bauen
+        run: swift build -c release --product mvtec-benchmark
+
       - name: MVTec AD von Hugging Face laden und prüfen
         # Der offizielle MVTec-Server lehnt automatische Downloads ab. Deshalb eine öffentliche Kopie
         # (gleiche Lizenz CC BY-NC-SA 4.0); geprüft über Prüfsumme bzw. offizielle Bildanzahlen.
@@ -35,20 +38,22 @@ jobs:
           python3 Benchmark/fetch_mvtec.py "$RUNNER_TEMP/mvtec"
           df -h .
 
-      - name: Benchmark bauen
-        run: swift build -c release --product mvtec-benchmark
-
-      - name: Benchmark ausführen
+      - name: Benchmark ausführen (jede Kategorie in eigenem Prozess)
         run: |
           EXTRA=""
           if [ "${{ github.event.inputs.classifier }}" = "false" ]; then EXTRA="--no-classifier"; fi
-          .build/release/mvtec-benchmark \
-            --data "$RUNNER_TEMP/mvtec" \
-            --out benchmark-results \
-            --categories "${{ github.event.inputs.categories }}" \
-            --shots "${{ github.event.inputs.shots }}" \
-            --folds "${{ github.event.inputs.folds }}" \
-            $EXTRA
+          CATS="${{ github.event.inputs.categories }}"
+          if [ "$CATS" = "all" ]; then
+            CATS="bottle,cable,capsule,carpet,grid,hazelnut,leather,metal_nut,pill,screw,tile,toothbrush,transistor,wood,zipper"
+          fi
+          BIN=.build/release/mvtec-benchmark
+          COMMON="--data $RUNNER_TEMP/mvtec --out benchmark-results --shots ${{ github.event.inputs.shots }} --folds ${{ github.event.inputs.folds }} $EXTRA"
+          for c in ${CATS//,/ }; do
+            $BIN $COMMON --categories "$c" \
+              || { echo "::warning::$c abgestürzt, zweiter Versuch nacheinander"; $BIN $COMMON --categories "$c" --serial; } \
+              || echo "::warning::$c fehlgeschlagen"
+          done
+          $BIN $COMMON --categories "$CATS" --report
           cat benchmark-results/ergebnis.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ergebnis hochladen
