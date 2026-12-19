@@ -59,19 +59,32 @@ jobs:
           df -h .
 
       - name: Benchmark ausführen (jede Kategorie in eigenem Prozess)
+        # Eingaben nur über Umgebungsvariablen und erst nach Prüfung verwenden,
+        # damit eingegebener Text nie als Befehl ausgeführt wird.
+        env:
+          IN_CATEGORIES: ${{ github.event.inputs.categories }}
+          IN_SHOTS: ${{ github.event.inputs.shots }}
+          IN_FOLDS: ${{ github.event.inputs.folds }}
+          IN_CLASSIFIER: ${{ github.event.inputs.classifier }}
+          IN_FEIN: ${{ github.event.inputs.fein }}
+          IN_PATCH_SIZE: ${{ github.event.inputs.patch_size }}
         run: |
+          [[ "$IN_CATEGORIES" =~ ^[a-z_,]+$ ]] || { echo "::error::Kategorien ungültig"; exit 1; }
+          [[ "$IN_SHOTS" =~ ^[0-9,]+$ ]] || { echo "::error::shots ungültig"; exit 1; }
+          [[ "$IN_FOLDS" =~ ^[0-9]+$ ]] || { echo "::error::folds ungültig"; exit 1; }
+          [[ "$IN_PATCH_SIZE" =~ ^[0-9]+$ ]] || { echo "::error::patch_size ungültig"; exit 1; }
           EXTRA=""
-          if [ "${{ github.event.inputs.classifier }}" = "false" ]; then EXTRA="--no-classifier"; fi
-          case "${{ github.event.inputs.fein }}" in
-            zusaetzlich) EXTRA="$EXTRA --backbone model-download/PatchBackbone.mlmodelc --patch-size ${{ github.event.inputs.patch_size }}" ;;
-            nur) EXTRA="$EXTRA --backbone model-download/PatchBackbone.mlmodelc --patch-size ${{ github.event.inputs.patch_size }} --only-patch" ;;
+          if [ "$IN_CLASSIFIER" = "false" ]; then EXTRA="--no-classifier"; fi
+          case "$IN_FEIN" in
+            zusaetzlich) EXTRA="$EXTRA --backbone model-download/PatchBackbone.mlmodelc --patch-size $IN_PATCH_SIZE" ;;
+            nur) EXTRA="$EXTRA --backbone model-download/PatchBackbone.mlmodelc --patch-size $IN_PATCH_SIZE --only-patch" ;;
           esac
-          CATS="${{ github.event.inputs.categories }}"
+          CATS="$IN_CATEGORIES"
           if [ "$CATS" = "all" ]; then
             CATS="bottle,cable,capsule,carpet,grid,hazelnut,leather,metal_nut,pill,screw,tile,toothbrush,transistor,wood,zipper"
           fi
           BIN=.build/release/mvtec-benchmark
-          COMMON="--data $RUNNER_TEMP/mvtec --out benchmark-results --shots ${{ github.event.inputs.shots }} --folds ${{ github.event.inputs.folds }} $EXTRA"
+          COMMON="--data $RUNNER_TEMP/mvtec --out benchmark-results --shots $IN_SHOTS --folds $IN_FOLDS $EXTRA"
           for c in ${CATS//,/ }; do
             $BIN $COMMON --categories "$c" \
               || { echo "::warning::$c abgestürzt, zweiter Versuch nacheinander"; $BIN $COMMON --categories "$c" --serial; } \

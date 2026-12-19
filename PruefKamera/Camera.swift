@@ -29,7 +29,13 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     private let ciContext = CIContext()
 
     private let lock = NSLock()
-    private var waiters: [UUID: CheckedContinuation<CGImage?, Never>] = [:]
+    /// Wartende Aufrufe von captureFrame mit dem Zeitpunkt des Aufrufs (Uhr der Kamera-Session).
+    private var waiters: [UUID: (continuation: CheckedContinuation<CGImage?, Never>, requested: CMTime)] = [:]
+
+    /// Aktuelle Zeit auf der Uhr, mit der die Kamera ihre Bilder stempelt.
+    private func sessionNow() -> CMTime {
+        CMClockGetTime(session.synchronizationClock ?? CMClockGetHostTimeClock())
+    }
 
     // MARK: Start
 
@@ -174,9 +180,10 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     /// So zeigt das Bild sicher den Zustand nach dem Trigger. Nach 2 s ohne Bild: nil.
     func captureFrame() async -> CGImage? {
         let id = UUID()
+        let requested = sessionNow()
         return await withCheckedContinuation { continuation in
             lock.lock()
-            waiters[id] = continuation
+            waiters[id] = (continuation, requested)
             lock.unlock()
             videoQueue.asyncAfter(deadline: .now() + 2) { [weak self] in
                 self?.resumeWaiter(id, with: nil)
@@ -188,13 +195,16 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         lock.lock()
         let waiter = waiters.removeValue(forKey: id)
         lock.unlock()
-        waiter?.resume(returning: image)
+        waiter?.continuation.resume(returning: image)
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        // Nur Bilder, deren Belichtung nach dem Trigger begonnen hat. Ältere Bilder aus der
+        // Pipeline könnten noch das vorige oder ein bewegtes Teil zeigen.
+        let stamp = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         lock.lock()
-        let pending = waiters
-        waiters.removeAll()
+        let pending = waiters.filter { !stamp.isValid || CMTimeCompare(stamp, $0.value.requested) >= 0 }
+        for id in pending.keys { waiters.removeValue(forKey: id) }
         lock.unlock()
         guard !pending.isEmpty else { return }
 
@@ -204,7 +214,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
             image = ciContext.createCGImage(ciImage, from: ciImage.extent)
         }
         for waiter in pending.values {
-            waiter.resume(returning: image)
+            waiter.continuation.resume(returning: image)
         }
     }
 

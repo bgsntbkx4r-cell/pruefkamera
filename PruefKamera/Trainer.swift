@@ -133,7 +133,9 @@ final class Trainer: ObservableObject {
             let (newReport, compiledTemp) = try await Task.detached(priority: .userInitiated) { () async throws -> (TrainingReport, URL) in
                 let trained = try await ClassifierEngine.train(files: files, augmentation: options, rawURL: raw)
                 let report = TrainingReport(
-                    date: Date(),
+                    // Startzeit: Teile, die während des Trainings angelernt werden, sind nicht im Modell
+                    // und sollen deshalb den Hinweis „neu trainieren“ auslösen.
+                    date: start,
                     trainingAccuracy: trained.trainingAccuracy,
                     validationAccuracy: trained.validationAccuracy,
                     ioCount: ioCount,
