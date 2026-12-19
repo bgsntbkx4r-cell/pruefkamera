@@ -14,6 +14,7 @@ struct LLMDraftSheet: View {
     @AppStorage(AppSettings.Key.llmYesMeans) private var yesMeansRaw = Verdict.nio.rawValue
 
     @State private var focus = ""
+    @State private var scope = LLMClient.Scope.generic
     @State private var withNIO = true
     @State private var draft: LLMClient.Draft?
     @State private var busy = false
@@ -26,7 +27,11 @@ struct LLMDraftSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Worauf kommt es an? (optional), z. B. „Mine“", text: $focus)
+                    Picker("Erkennen", selection: $scope) {
+                        ForEach(LLMClient.Scope.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    TextField("Worauf kommt es an? (optional), z. B. „Mine muss sichtbar sein“", text: $focus, axis: .vertical)
                     if hasNIO {
                         Toggle("Zuletzt angelerntes niO-Teil als Gegenbeispiel", isOn: $withNIO)
                     }
@@ -45,7 +50,7 @@ struct LLMDraftSheet: View {
                 } header: {
                     Text("1. iO-Teil unter die Kamera legen")
                 } footer: {
-                    Text("Das aktuelle Kamerabild (bei aktiver ROI nur der Ausschnitt) geht an das Modell. Es schlägt eine Beschreibung, das erwartete Teil und eine Ja/Nein-Prüffrage vor. Mit einem niO-Gegenbeispiel kann es die Frage auf den Unterschied zuschneiden. Das dauert einige Sekunden.")
+                    Text("„Teileart allgemein“: Das Bild ist nur ein Beispiel, erkannt werden beliebige Ausführungen (ohne Farbe, Aufdruck, Lage). „Genau dieses Teil“: Die Beschreibung enthält Farbe, Form und Aufdruck, andere Ausführungen gelten als falsches Teil. Das aktuelle Kamerabild (bei aktiver ROI nur der Ausschnitt) geht an das Modell. Es schlägt eine Beschreibung, das erwartete Teil und eine Ja/Nein-Prüffrage vor. Mit einem niO-Gegenbeispiel kann es die Frage auf den Unterschied zuschneiden. Das dauert einige Sekunden.")
                 }
 
                 if draft != nil {
@@ -66,7 +71,7 @@ struct LLMDraftSheet: View {
                         Text("2. Vorschlag prüfen und anpassen")
                     } footer: {
                         Text((seconds.map { String(format: "Erstellt in %.1f s. ", $0) } ?? "")
-                             + "Mit „Übernehmen“ werden die Texte in die Einstellungen geschrieben, die Prüfart wird „Ja/Nein-Frage“ und „Bei „Ja“ ist das Teil“ wird auf iO gestellt.")
+                             + "Mit „Übernehmen“ werden die Texte in die Einstellungen geschrieben. Mit einer Frage wird die Prüfart „Ja/Nein-Frage“ und „Bei „Ja“ ist das Teil“ auf iO gestellt; ist das Frage-Feld leer, bleiben Frage und Prüfart unverändert.")
                     }
                 }
             }
@@ -98,7 +103,7 @@ struct LLMDraftSheet: View {
         message = nil
         let start = Date()
         do {
-            draft = try await model.draftLLMTexts(focus: focus, withNIO: hasNIO && withNIO)
+            draft = try await model.draftLLMTexts(focus: focus, scope: scope, withNIO: hasNIO && withNIO)
             seconds = Date().timeIntervalSince(start)
         } catch {
             message = error.localizedDescription
@@ -109,9 +114,12 @@ struct LLMDraftSheet: View {
         guard let draft else { return }
         if !draft.application.isEmpty { system = draft.application }
         part = draft.part
-        if !draft.question.isEmpty { question = draft.question }
-        modeRaw = LLMClient.Mode.question.rawValue
-        yesMeansRaw = Verdict.io.rawValue
+        // Nur mit einer neuen Frage auf „Ja/Nein-Frage, Ja = iO“ umstellen; sonst bleibt die bisherige Einstellung.
+        if !draft.question.isEmpty {
+            question = draft.question
+            modeRaw = LLMClient.Mode.question.rawValue
+            yesMeansRaw = Verdict.io.rawValue
+        }
         dismiss()
     }
 }

@@ -287,20 +287,28 @@ enum LLMClient {
 
     /// Lässt das Modell aus einem iO-Bild (und optional einem niO-Bild) Anwendungsbeschreibung,
     /// erwartetes Teil und eine Ja/Nein-Prüffrage vorschlagen. Die Frage ist so gestellt, dass „ja“ = iO.
-    static func describe(io: Data, nio: Data?, focus: String, server: String, model: String, timeout: Double) async throws -> Draft {
+    /// Wie eng das Teil beschrieben wird: jede Ausführung der Teileart oder genau dieses Teil.
+    enum Scope: String, CaseIterable, Identifiable {
+        case generic, specific
+        var id: String { rawValue }
+        var title: String { self == .generic ? "Teileart allgemein" : "Genau dieses Teil" }
+    }
+
+    static func describe(io: Data, nio: Data?, focus: String, scope: Scope = .generic,
+                         server: String, model: String, timeout: Double) async throws -> Draft {
         guard let base = baseURL(server) else { throw AppError(message: "Serveradresse ungültig.") }
         let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
         var task = """
         Du richtest eine automatische Prüfkamera in einer Fertigungs- oder Montagelinie ein. Das erste Bild zeigt ein Teil im Gutzustand (iO). Erstelle daraus die Texte für die spätere Prüfung, sachlich und auf Deutsch:
-        - anwendung: 2 bis 4 Sätze. Beginne mit „Du bist die Prüfkamera einer Fertigungslinie.“ Beschreibe dann das Teil im Gutzustand so genau, dass man es wiedererkennt (Form, Farbe, wichtige Merkmale, Lage), und worauf bei der Prüfung zu achten ist. Beschreibe nur das Teil, nicht den Hintergrund.
-        - erwartetes_teil: kurze Bezeichnung des Teils mit Artikel, z. B. „ein Kugelschreiber“.
+        - anwendung: 2 bis 4 Sätze. Beginne mit „Du bist die Prüfkamera einer Fertigungslinie.“ \(scope == .generic ? scopeGeneric : scopeSpecific) Nenne dann, worauf bei der Prüfung zu achten ist. Erwähne nie Lage, Neigung, Untergrund oder Hintergrund, denn diese ändern sich von Teil zu Teil.
+        - erwartetes_teil: kurze Bezeichnung des Teils mit Artikel, \(scope == .generic ? "allgemein, ohne Farbe, z. B. „ein Kugelschreiber“" : "mit den Merkmalen, die es eindeutig machen, z. B. „ein weißer Kugelschreiber mit blauem Logo“").
         - frage: eine einzige Ja/Nein-Frage zu einem sichtbaren Prüfmerkmal. Sie muss für das iO-Bild mit „ja“ beantwortet werden, z. B. „Ist die Schraube vollständig eingedreht?“.
         """
         if nio != nil {
             task += "\nDas zweite Bild zeigt ein fehlerhaftes Teil (niO). Wähle die Frage so, dass sie genau den Unterschied zwischen iO und niO prüft: iO-Bild = ja, niO-Bild = nein."
         }
         if !focus.isEmpty {
-            task += "\nDer Anwender sagt, worauf es ankommt: \(focus). Die Frage soll genau das prüfen."
+            task += "\nDer Anwender sagt, worauf es ankommt: „\(focus)“. Diese Vorgabe hat Vorrang vor allem anderen: Übernimm sie sinngemäß in die Anwendungsbeschreibung, und die Frage soll genau das prüfen. Steht dort, dass beliebige oder alle Ausführungen erkannt werden sollen, beschreibe keine Farbe, keinen Aufdruck und keine Form dieses einen Exemplars."
         }
         var content: [[String: Any]] = [["type": "text", "text": task], ["type": "text", "text": "Bild 1 (iO):"], imagePart(io)]
         if let nio {
@@ -357,6 +365,9 @@ enum LLMClient {
         func field(_ k: String) -> String { ((obj[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         return Draft(application: field("anwendung"), part: field("erwartetes_teil"), question: field("frage"))
     }
+
+    private static let scopeGeneric = "Das Bild ist nur ein Beispiel: Geprüft werden sollen alle Ausführungen dieser Teileart. Beschreibe deshalb nur, was jedes solche Teil hat (Teileart, typische Bestandteile), und nenne keine Farbe, keinen Aufdruck und keine Besonderheit dieses einen Exemplars. Schreibe ausdrücklich, dass beliebige Ausführungen erlaubt sind."
+    private static let scopeSpecific = "Geprüft werden soll genau dieses Teil. Beschreibe es so, dass man es von ähnlichen Teilen unterscheiden kann: Form, Farbe, Aufdruck oder Beschriftung und weitere auffällige Merkmale."
 
     /// Ein Modell auf dem Server. `vision`/`loaded` sind nil, wenn der Server das nicht verrät.
     struct ModelInfo: Hashable {

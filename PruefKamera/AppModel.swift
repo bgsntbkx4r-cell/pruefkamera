@@ -329,7 +329,7 @@ final class AppModel: ObservableObject {
 
     /// Nimmt das aktuelle Kamerabild (ROI-Ausschnitt) als iO-Bild und lässt das Modell die Prüftexte vorschlagen.
     /// Optional geht das zuletzt angelernte niO-Teil als Gegenbeispiel mit.
-    func draftLLMTexts(focus: String, withNIO: Bool) async throws -> LLMClient.Draft {
+    func draftLLMTexts(focus: String, scope: LLMClient.Scope, withNIO: Bool) async throws -> LLMClient.Draft {
         guard !AppSettings.llmServer.isEmpty else {
             throw AppError(message: "Bitte zuerst in den Einstellungen die Adresse des KI-Servers eintragen.")
         }
@@ -347,7 +347,7 @@ final class AppModel: ObservableObject {
            let img = Classifier.loadImage(classifier.trainingImageURL(sample)) {
             nio = LLMClient.jpeg(img, maxSide: size)
         }
-        return try await LLMClient.describe(io: io, nio: nio, focus: focus, server: AppSettings.llmServer,
+        return try await LLMClient.describe(io: io, nio: nio, focus: focus, scope: scope, server: AppSettings.llmServer,
                                             model: AppSettings.llmModel, timeout: AppSettings.llmTimeout)
     }
 
