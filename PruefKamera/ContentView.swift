@@ -124,6 +124,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
+                    .environmentObject(programs)
                     .environmentObject(camera)
                     .environmentObject(classifier)
                     .environmentObject(history)

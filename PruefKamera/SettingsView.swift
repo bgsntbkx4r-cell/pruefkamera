@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var history: HistoryStore
     @EnvironmentObject private var classifier: Classifier
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var programs: ProgramStore
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage(AppSettings.Key.torchOn) private var torchOn = false
@@ -33,6 +34,36 @@ struct SettingsView: View {
     @State private var exporting = false
     @State private var exportError: String?
     @State private var exportHistoryImages = true
+    @State private var exportSamples = true
+    @State private var exportOnlyNIO = false
+    @State private var exportRange = ExportRange.all
+    @State private var exportFrom = Calendar.current.startOfDay(for: Date())
+    @State private var exportTo = Date()
+    @State private var pdfURL: URL?
+    @State private var pdfError: String?
+
+    enum ExportRange: String, CaseIterable, Identifiable {
+        case all = "Alles", today = "Heute", week = "7 Tage", custom = "Zeitraum"
+        var id: String { rawValue }
+    }
+
+    private var exportOptions: Exporter.Options {
+        var o = Exporter.Options(includeHistoryImages: exportHistoryImages)
+        o.programName = programs.active?.name ?? ""
+        o.onlyNIO = exportOnlyNIO
+        o.includeSamples = exportSamples
+        switch exportRange {
+        case .all: break
+        case .today: o.from = Calendar.current.startOfDay(for: Date())
+        case .week: o.from = Calendar.current.date(byAdding: .day, value: -7, to: Date())
+        case .custom:
+            o.from = exportFrom
+            o.to = exportTo
+        }
+        return o
+    }
+
+    private var exportCount: Int { history.records.filter { exportOptions.includes($0) }.count }
 
     private var versionText: String {
         let info = Bundle.main.infoDictionary
@@ -175,6 +206,43 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Zeitraum", selection: $exportRange) {
+                        ForEach(ExportRange.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if exportRange == .custom {
+                        DatePicker("Von", selection: $exportFrom)
+                        DatePicker("Bis", selection: $exportTo)
+                    }
+                    Toggle("Nur niO-Prüfungen", isOn: $exportOnlyNIO)
+                    LabeledContent("Ausgewählt", value: "\(exportCount) Prüfungen")
+                    Button {
+                        pdfError = nil
+                        pdfURL = nil
+                        do {
+                            pdfURL = try Report.makePDF(model: model, options: exportOptions)
+                        } catch {
+                            pdfError = "Bericht fehlgeschlagen: \(error.localizedDescription)"
+                        }
+                    } label: {
+                        Label("PDF-Prüfbericht erstellen", systemImage: "doc.richtext")
+                    }
+                    if let pdfURL {
+                        ShareLink(item: pdfURL) {
+                            Label("Bericht teilen (\(fileSize(pdfURL)))", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    if let pdfError {
+                        Text(pdfError).foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("Bericht und Export: \(programs.active?.name ?? "")")
+                } footer: {
+                    Text("Gilt für das aktive Programm. Der PDF-Bericht enthält Statistik, Prüfzeit und alle niO-Prüfungen im Zeitraum mit Uhrzeit, Bild und Begründung. Zum Weitergeben per Mail oder AirDrop.")
+                }
+
+                Section {
+                    Toggle("Angelernte Bilder mitnehmen", isOn: $exportSamples)
                     Toggle("Bilder der Historie mitnehmen", isOn: $exportHistoryImages)
                     Button {
                         Task {
@@ -182,10 +250,7 @@ struct SettingsView: View {
                             exportError = nil
                             exportURL = nil
                             do {
-                                exportURL = try await Exporter.makeExport(
-                                    model: model,
-                                    options: .init(includeHistoryImages: exportHistoryImages)
-                                )
+                                exportURL = try await Exporter.makeExport(model: model, options: exportOptions)
                             } catch {
                                 exportError = "Export fehlgeschlagen: \(error.localizedDescription)"
                             }
@@ -210,9 +275,9 @@ struct SettingsView: View {
                         Text(exportError).foregroundStyle(.red)
                     }
                 } header: {
-                    Text("Export")
+                    Text("ZIP-Export")
                 } footer: {
-                    Text("Packt angelernte Bilder mit Klasse, alle Einstellungen, Trainingsbericht, Lernqualität, ROI und die Historie mit Bewertungen in eine ZIP-Datei. Über „Teilen“ kannst du sie per AirDrop, Mail oder in die Dateien-App schicken und hier im Chat hochladen.")
+                    Text("Zeitraum und „Nur niO“ von oben gelten auch hier. Packt angelernte Bilder mit Klasse, alle Einstellungen, Trainingsbericht, Lernqualität, ROI und die gewählten Prüfungen mit Bewertungen in eine ZIP-Datei. Über „Teilen“ kannst du sie per AirDrop, Mail oder in die Dateien-App schicken und hier im Chat hochladen.")
                 }
 
                 Section("Statistik") {

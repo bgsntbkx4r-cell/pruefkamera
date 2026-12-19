@@ -84,6 +84,9 @@ Das ROI-Bild geht an ein Bild-Sprachmodell auf einem PC im selben Netz. Getestet
 - Vergleichstest: Swift-Paket in `Benchmark/` mit demselben Prüfcode wie die App (`PruefKamera/Core`), Workflow „Vergleichstest MVTec AD“. Mittlerer AUROC über 15 Kategorien: Anomalie fein 97,4 % (alle iO-Bilder) bzw. 96,2 % (20 iO-Bilder), PatchCore 99,2 %.
 - Der Build läuft über `.github/workflows/build.yml` bei jedem Push auf `main`.
 
-## Export
+## Bericht und Export
 
-Unter Einstellungen → **Export** entsteht eine ZIP-Datei mit den angelernten Bildern (nach Klasse sortiert), allen Einstellungen, dem Trainingsbericht, der Lernqualität, der ROI und der Historie mit Bewertungen (`historie.csv` plus Bilder und Heatmaps, beim KI-Sprachmodell mit Begründung, Bildzustand und Meldung). Teilen kannst du sie per AirDrop, Mail oder über die Dateien-App.
+Unter Einstellungen → **Bericht und Export** wählst du den Zeitraum (alles, heute, 7 Tage oder von/bis) und ob nur niO-Prüfungen berücksichtigt werden. Beides gilt für das aktive Programm.
+
+- **PDF-Prüfbericht:** Statistik mit niO-Quote und Prüfzeit, danach jede niO-Prüfung mit Uhrzeit, Bild und Begründung. Gut zum Weitergeben per Mail oder AirDrop.
+- **ZIP-Export:** eine ZIP-Datei mit den angelernten Bildern (nach Klasse sortiert), allen Einstellungen, dem Trainingsbericht, der Lernqualität, der ROI und der Historie mit Bewertungen (`historie.csv` plus Bilder und Heatmaps, beim KI-Sprachmodell mit Begründung, Bildzustand und Meldung). Teilen kannst du sie per AirDrop, Mail oder über die Dateien-App.

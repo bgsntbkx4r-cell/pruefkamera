@@ -7,6 +7,29 @@ import UIKit
 enum Exporter {
     struct Options {
         var includeHistoryImages = true
+        /// Name des aktiven Programms (für Dateiname und Übersicht).
+        var programName = ""
+        /// Nur niO-Prüfungen exportieren.
+        var onlyNIO = false
+        /// Zeitraum der Historie; nil = alles.
+        var from: Date?
+        var to: Date?
+        var includeSamples = true
+
+        func includes(_ record: InspectionRecord) -> Bool {
+            if onlyNIO && record.verdict != .nio { return false }
+            if let from, record.date < from { return false }
+            if let to, record.date > to { return false }
+            return true
+        }
+    }
+
+    /// Für Dateinamen: nur Buchstaben, Ziffern und Bindestriche.
+    nonisolated static func safeName(_ text: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let mapped = text.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
+        let s = String(mapped).replacingOccurrences(of: "--", with: "-").trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return s.isEmpty ? "Programm" : String(s.prefix(40))
     }
 
     static func makeExport(model: AppModel, options: Options) async throws -> URL {
@@ -18,7 +41,8 @@ enum Exporter {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("Export", isDirectory: true)
         try? fm.removeItem(at: base)
-        let root = base.appendingPathComponent("PruefKamera-Export-\(stamp)", isDirectory: true)
+        let exportName = "PruefKamera-\(safeName(options.programName))-\(stamp)"
+        let root = base.appendingPathComponent(exportName, isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
 
         // Liste der zu kopierenden Dateien (Quelle → Ziel), damit das Kopieren im Hintergrund laufen kann.
@@ -26,7 +50,7 @@ enum Exporter {
 
         // Angelernte Bilder
         var sampleRows = ["id;klasse;angelernt_am;trainingsbild"]
-        for sample in classifier.samples {
+        for sample in options.includeSamples ? classifier.samples : [] {
             let folder = "angelernt/\(sample.label.rawValue)"
             let train = classifier.trainingImageURL(sample)
             let source = fm.fileExists(atPath: train.path) ? train : classifier.thumbnailURL(sample)
@@ -38,7 +62,7 @@ enum Exporter {
         // Historie
         var historyRows = ["zeit;ergebnis;werkzeug;sicherheit;dauer_ms;quelle;unbekannt;unter_io_schwelle;io_schwelle;abweichung;schwelle;positions_uebereinstimmung;bild;heatmap;ki_variante;ki_begruendung;ki_fehler;ki_bildzustand;ki_meldung"]
         var heatWrites: [(Data, URL)] = []
-        for record in history.records {
+        for record in history.records where options.includes(record) {
             var heat = ""
             if let ratios = history.heatmap(record), let cg = HeatmapOverlay.image(ratios),
                let png = UIImage(cgImage: cg).pngData() {
@@ -66,7 +90,7 @@ enum Exporter {
         }
 
         // Übersicht
-        let manifest = manifestJSON(model: model)
+        let manifest = manifestJSON(model: model, options: options)
         let readme = """
         PrüfKamera Export \(stamp)
 
@@ -82,7 +106,7 @@ enum Exporter {
         let heatList = heatWrites
         let samplesCSV = sampleRows.joined(separator: "\n")
         let historyCSV = historyRows.joined(separator: "\n")
-        let zipName = "PruefKamera-Export-\(stamp).zip"
+        let zipName = "\(exportName).zip"
 
         let zipURL = try await Task.detached(priority: .userInitiated) { () throws -> URL in
             let fm = FileManager.default
@@ -126,7 +150,7 @@ enum Exporter {
         return target
     }
 
-    private static func manifestJSON(model: AppModel) -> Data {
+    private static func manifestJSON(model: AppModel, options: Options) -> Data {
         let defaults = UserDefaults.standard
         var settings: [String: Any] = [:]
         let keys = [
@@ -158,6 +182,13 @@ enum Exporter {
             ],
             "angelernt": ["iO": model.classifier.count(.io), "niO": model.classifier.count(.nio)],
             "statistik": ["gesamt": model.stats.total, "iO": model.stats.io, "niO": model.stats.nio],
+            "programm": options.programName,
+            "filter": [
+                "nur_niO": options.onlyNIO,
+                "von": options.from.map(iso) ?? "",
+                "bis": options.to.map(iso) ?? "",
+                "angelernte_bilder": options.includeSamples,
+            ] as [String: Any],
             "historie_eintraege": model.history.records.count,
         ]
         if let q = model.classifier.calibration?.quality {
