@@ -23,6 +23,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showPrograms = false
     @AppStorage(AppSettings.Key.showHeatmap) private var showHeatmap = true
+    @AppStorage(AppSettings.Key.showOverlay) private var showOverlay = false
 
     var body: some View {
         NavigationStack {
@@ -36,15 +37,29 @@ struct ContentView: View {
 
                 ZStack(alignment: .topLeading) {
                     CameraPreview(session: camera.session)
+                    if showOverlay, let overlay = roi.overlayImage {
+                        // Halbtransparentes Referenzbild, damit das Teil immer gleich liegt.
+                        Image(uiImage: overlay)
+                            .resizable()
+                            .scaledToFit()
+                            .opacity(0.4)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .allowsHitTesting(false)
+                    }
                     if mode == .inspect, showHeatmap, let record = model.lastRecord, let ratios = model.lastHeatmap {
                         HeatmapOverlay(ratios: ratios, region: record.roiRect ?? CGRect(x: 0, y: 0, width: 1, height: 1),
                                        angle: record.roiAngle ?? 0)
                     }
                     roiLayer
-                    if mode == .inspect, model.lastRecord != nil, model.lastHeatmap != nil {
-                        HeatmapToggle(isOn: $showHeatmap)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    VStack(spacing: 0) {
+                        if mode == .inspect, model.lastRecord != nil, model.lastHeatmap != nil {
+                            HeatmapToggle(isOn: $showHeatmap)
+                        }
+                        if roi.overlayImage != nil {
+                            OverlayToggle(isOn: $showOverlay)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     if camera.isLocked {
                         Label("Belichtung fixiert", systemImage: "lock.fill")
                             .font(.caption)
@@ -104,6 +119,8 @@ struct ContentView: View {
             .sheet(isPresented: $showHistory) {
                 HistoryView()
                     .environmentObject(history)
+                    .environmentObject(model)
+                    .environmentObject(classifier)
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
@@ -167,7 +184,10 @@ extension ContentView {
 
 struct InspectPanel: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var history: HistoryStore
+    @EnvironmentObject private var programs: ProgramStore
     @AppStorage(AppSettings.Key.triggerInterval) private var interval = 1.0
+    @State private var showStats = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -181,6 +201,14 @@ struct InspectPanel: View {
             }
 
             StatsRow(stats: model.stats)
+                .contentShape(Rectangle())
+                .onTapGesture { showStats = true }
+                .sheet(isPresented: $showStats) {
+                    StatsView()
+                        .environmentObject(model)
+                        .environmentObject(history)
+                        .environmentObject(programs)
+                }
 
             HStack(spacing: 10) {
                 Button {

@@ -6,8 +6,28 @@ struct Stats: Codable {
     var total = 0
     var io = 0
     var nio = 0
+    /// Prüfzeit: Summe, kürzeste und längste (ms), seit `since`.
+    var durationSum = 0
+    var durationMin: Int?
+    var durationMax: Int?
+    var since: Date?
 
     var nioRate: Double { total > 0 ? Double(nio) / Double(total) : 0 }
+    var durationMean: Int? { total > 0 && durationSum > 0 ? durationSum / total : nil }
+
+    init() { since = Date() }
+
+    // Ältere Statistiken ohne Zeitfelder weiter lesen.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        total = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+        io = try c.decodeIfPresent(Int.self, forKey: .io) ?? 0
+        nio = try c.decodeIfPresent(Int.self, forKey: .nio) ?? 0
+        durationSum = try c.decodeIfPresent(Int.self, forKey: .durationSum) ?? 0
+        durationMin = try c.decodeIfPresent(Int.self, forKey: .durationMin)
+        durationMax = try c.decodeIfPresent(Int.self, forKey: .durationMax)
+        since = try c.decodeIfPresent(Date.self, forKey: .since)
+    }
 }
 
 /// Steuert Anlernen und Prüfen. `trigger(source:)` ist der zentrale Einstieg für jede Prüfung,
@@ -167,7 +187,7 @@ final class AppModel: ObservableObject {
                 minArea: result.area != nil ? patchCalibration?.minCells.map { Double($0) / Double(max(1, (patchCalibration?.grid ?? 1) * (patchCalibration?.grid ?? 1))) } : nil,
                 roiAngle: abs(roiResult.angle) > 0.001 ? roiResult.angle : nil
             )
-            count(verdict)
+            count(verdict, ms: record.durationMs)
             history.add(record, image: AppSettings.saveImages ? image : nil,
                         fineHeatmap: tool == .patch ? result.tileRatios : nil)
             lastHeatmap = result.tileRatios
@@ -263,7 +283,7 @@ final class AppModel: ObservableObject {
             llmConfidenceKnown: confidenceKnown,
             llmState: llmState, llmHint: (llmHint?.isEmpty ?? true) ? nil : llmHint
         )
-        count(verdict)
+        count(verdict, ms: record.durationMs)
         history.add(record, image: AppSettings.saveImages ? image : nil)
         lastHeatmap = nil
         lastRecord = record
@@ -275,9 +295,12 @@ final class AppModel: ObservableObject {
         return record
     }
 
-    private func count(_ verdict: Verdict) {
+    private func count(_ verdict: Verdict, ms: Int) {
         stats.total += 1
         if verdict == .io { stats.io += 1 } else { stats.nio += 1 }
+        stats.durationSum += ms
+        stats.durationMin = min(stats.durationMin ?? ms, ms)
+        stats.durationMax = max(stats.durationMax ?? ms, ms)
         saveStats()
     }
 
@@ -341,6 +364,7 @@ final class AppModel: ObservableObject {
             }.value
             let wasEmpty = classifier.samples.isEmpty
             try classifier.add(label: label, prints: prints, image: cropped)
+            if label == .io { roi.setOverlay(image) }
             error = nil
             info = "\(label.rawValue)-Teil angelernt (\(classifier.count(label)) insgesamt)."
             setupUnlocked = false
@@ -380,6 +404,34 @@ final class AppModel: ObservableObject {
         }
         return try await LLMClient.describe(io: io, nio: nio, focus: focus, scope: scope, server: AppSettings.llmServer,
                                             model: AppSettings.llmModel, timeout: AppSettings.llmTimeout)
+    }
+
+    /// Ein Bild aus der Historie (z. B. falsch bewertet) mit der richtigen Klasse anlernen.
+    /// Das gespeicherte Bild ist das volle Kamerabild; ROI und Nachführung werden wie beim Anlernen angewendet.
+    func teachFromHistory(_ record: InspectionRecord, as label: Verdict) async {
+        guard !isBusy else { return }
+        guard let image = Classifier.loadImage(history.imageURL(record)) else {
+            error = "Zu dieser Prüfung ist kein Bild gespeichert."
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        let roiConfig = roi.config
+        let reference = roi.reference
+        do {
+            let (prints, cropped) = try await Task.detached(priority: .userInitiated) {
+                let roiResult = ROIProcessor.apply(image, config: roiConfig, reference: reference)
+                guard roiResult.found else {
+                    throw AppError(message: "Teil im Suchbereich nicht gefunden. Nicht angelernt.")
+                }
+                return (try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid), roiResult.image)
+            }.value
+            try classifier.add(label: label, prints: prints, image: cropped)
+            error = nil
+            info = "Bild aus der Historie als \(label.rawValue) angelernt (\(classifier.count(label)) insgesamt)."
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     // MARK: Training

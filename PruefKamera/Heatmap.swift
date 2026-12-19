@@ -71,6 +71,25 @@ struct HeatmapOverlay: View {
 }
 
 /// Kleiner runder Schalter für die Bildecke.
+/// Runder Knopf zum Ein- und Ausblenden des Referenzbilds (wie der Heatmap-Knopf).
+struct OverlayToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            Image(systemName: isOn ? "square.2.layers.3d.fill" : "square.2.layers.3d")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isOn ? .cyan : .white)
+                .frame(width: 34, height: 34)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .accessibilityLabel(isOn ? "Referenzbild ausblenden" : "Referenzbild einblenden")
+        .padding(8)
+    }
+}
+
 struct HeatmapToggle: View {
     @Binding var isOn: Bool
 

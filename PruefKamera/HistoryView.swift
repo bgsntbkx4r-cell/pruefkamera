@@ -109,6 +109,8 @@ struct HistoryPager: View {
 
 struct HistoryDetail: View {
     @EnvironmentObject private var history: HistoryStore
+    @EnvironmentObject private var model: AppModel
+    @State private var taught: String?
     let record: InspectionRecord
     let imageURL: URL
     @AppStorage(AppSettings.Key.showHeatmap) private var showHeatmap = true
@@ -169,6 +171,33 @@ struct HistoryDetail: View {
                 Text("Positionssuche: Übereinstimmung \(AppModel.percent(score))")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            }
+            if record.hasImage, FileManager.default.fileExists(atPath: imageURL.path) {
+                VStack(spacing: 6) {
+                    Text("Falsch bewertet? Bild als Beispiel anlernen:")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        ForEach([Verdict.io, Verdict.nio], id: \.self) { label in
+                            Button {
+                                Task {
+                                    await model.teachFromHistory(record, as: label)
+                                    taught = model.error ?? model.info
+                                }
+                            } label: {
+                                Text("Als \(label.rawValue) anlernen").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(label.color)
+                            .disabled(model.isBusy)
+                        }
+                    }
+                    if let taught {
+                        Text(taught).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom)
             }
         }
     }

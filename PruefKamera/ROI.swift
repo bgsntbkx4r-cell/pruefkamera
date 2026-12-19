@@ -60,6 +60,9 @@ final class ROIStore: ObservableObject {
     private static let configKey = "roiConfig"
     private let directory = Storage.directory("ROI")
     var referenceURL: URL { directory.appendingPathComponent("reference.jpg") }
+    /// Volles Kamerabild des zuletzt angelernten iO-Teils, für das Overlay im Live-Bild.
+    var overlayURL: URL { directory.appendingPathComponent("overlay.jpg") }
+    @Published private(set) var overlay: UIImage?
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.configKey),
@@ -69,6 +72,7 @@ final class ROIStore: ObservableObject {
             config = ROIConfig()
         }
         reference = UIImage(contentsOfFile: referenceURL.path)?.cgImage
+        overlay = UIImage(contentsOfFile: overlayURL.path)
     }
 
     /// Nach einem Programmwechsel neu laden.
@@ -81,7 +85,18 @@ final class ROIStore: ObservableObject {
             config = ROIConfig()
         }
         reference = UIImage(contentsOfFile: referenceURL.path)?.cgImage
+        overlay = UIImage(contentsOfFile: overlayURL.path)
     }
+
+    func setOverlay(_ image: CGImage) {
+        overlay = UIImage(cgImage: image)
+        if let data = JPEG.data(from: image, maxSide: 1280, quality: 0.8) {
+            try? data.write(to: overlayURL, options: .atomic)
+        }
+    }
+
+    /// Bild für das Overlay: zuletzt angelerntes iO-Teil, sonst das ROI-Referenzbild.
+    var overlayImage: UIImage? { overlay ?? reference.map { UIImage(cgImage: $0) } }
 
     func setReference(_ image: CGImage) {
         reference = image
