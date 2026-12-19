@@ -586,10 +586,11 @@ struct LLMSettingsSection: View {
                 if missing && (pickModel || model.isEmpty) {
                     model = (list.first { $0.vision == true } ?? list.first { $0.id.lowercased().contains("vl") } ?? list[0]).id
                 }
-                status = "Verbunden (\(ms) ms), \(list.count) Modelle gefunden."
+                var text = "Verbunden (\(ms) ms), \(list.count) Modelle gefunden."
                 if missing && !pickModel && !model.isEmpty {
-                    status += " Das eingestellte Modell „\(model)“ ist nicht auf dem Server."
+                    text += " Das eingestellte Modell „\(model)“ ist nicht auf dem Server."
                 }
+                status = text
             }
         } catch {
             status = error.localizedDescription
