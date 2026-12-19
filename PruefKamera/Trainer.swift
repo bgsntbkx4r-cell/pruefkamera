@@ -95,6 +95,21 @@ final class Trainer: ObservableObject {
         try? loadModel()
     }
 
+    /// Nach einem Programmwechsel neu laden.
+    func reloadFromDisk() {
+        Storage.ensure(directory)
+        message = nil
+        if let data = try? Data(contentsOf: reportURL) {
+            report = try? JSONDecoder().decode(TrainingReport.self, from: data)
+        } else {
+            report = nil
+        }
+        if (try? loadModel()) == nil {
+            model = nil
+            hasModel = false
+        }
+    }
+
     private func loadModel() throws {
         guard FileManager.default.fileExists(atPath: compiledURL.path) else {
             model = nil

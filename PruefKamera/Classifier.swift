@@ -52,6 +52,23 @@ final class Classifier: ObservableObject {
         recalibrate()
     }
 
+    /// Nach einem Programmwechsel: alles aus dem (neu belegten) Ordner laden.
+    func reloadFromDisk() {
+        calibrationTask?.cancel()
+        patchTask?.cancel()
+        Storage.ensure(directory)
+        samples = []
+        prints = [:]
+        patchFeatures = [:]
+        patchFeatureSize = 0
+        patchCalibration = nil
+        patchMessage = nil
+        calibration = nil
+        knownCalibration = nil
+        load()
+        recalibrate()
+    }
+
     func count(_ label: Verdict) -> Int {
         samples.filter { $0.label == label }.count
     }

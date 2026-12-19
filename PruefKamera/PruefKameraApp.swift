@@ -8,6 +8,7 @@ struct PruefKameraApp: App {
     @StateObject private var roi: ROIStore
     @StateObject private var trainer: Trainer
     @StateObject private var model: AppModel
+    @StateObject private var programs: ProgramStore
 
     init() {
         AppSettings.registerDefaults()
@@ -21,7 +22,9 @@ struct PruefKameraApp: App {
         _camera = StateObject(wrappedValue: camera)
         _classifier = StateObject(wrappedValue: classifier)
         _history = StateObject(wrappedValue: history)
-        _model = StateObject(wrappedValue: AppModel(camera: camera, classifier: classifier, history: history, roi: roi, trainer: trainer))
+        let model = AppModel(camera: camera, classifier: classifier, history: history, roi: roi, trainer: trainer)
+        _model = StateObject(wrappedValue: model)
+        _programs = StateObject(wrappedValue: ProgramStore(model: model))
     }
 
     var body: some Scene {
@@ -33,6 +36,7 @@ struct PruefKameraApp: App {
                 .environmentObject(roi)
                 .environmentObject(trainer)
                 .environmentObject(model)
+                .environmentObject(programs)
         }
     }
 }

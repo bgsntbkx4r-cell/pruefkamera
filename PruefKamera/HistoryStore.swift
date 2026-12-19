@@ -62,6 +62,13 @@ final class HistoryStore: ObservableObject {
         load()
     }
 
+    /// Nach einem Programmwechsel neu laden.
+    func reloadFromDisk() {
+        Storage.ensure(directory)
+        records = []
+        load()
+    }
+
     func imageURL(_ record: InspectionRecord) -> URL {
         directory.appendingPathComponent("\(record.id.uuidString).jpg")
     }

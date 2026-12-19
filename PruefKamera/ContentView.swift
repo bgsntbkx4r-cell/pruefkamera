@@ -9,6 +9,7 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var roi: ROIStore
     @EnvironmentObject private var trainer: Trainer
+    @EnvironmentObject private var programs: ProgramStore
 
     enum Mode: String, CaseIterable, Identifiable {
         case inspect = "Prüfen"
@@ -20,6 +21,7 @@ struct ContentView: View {
     @State private var mode: Mode = .inspect
     @State private var showHistory = false
     @State private var showSettings = false
+    @State private var showPrograms = false
     @AppStorage(AppSettings.Key.showHeatmap) private var showHeatmap = true
 
     var body: some View {
@@ -68,9 +70,20 @@ struct ContentView: View {
                 }
                 .padding()
             }
-            .navigationTitle("PrüfKamera")
+            .navigationTitle(programs.active?.name ?? "PrüfKamera")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    // Programmname antippen = Programme wechseln, anlegen, kopieren.
+                    Button { showPrograms = true } label: {
+                        HStack(spacing: 4) {
+                            Text(programs.active?.name ?? "PrüfKamera").font(.headline).lineLimit(1)
+                            Image(systemName: "chevron.down.circle").font(.caption)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                    .accessibilityLabel("Programm wechseln")
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showHistory = true } label: {
                         Image(systemName: "clock.arrow.circlepath")
@@ -83,6 +96,10 @@ struct ContentView: View {
                     }
                     .accessibilityLabel("Einstellungen")
                 }
+            }
+            .sheet(isPresented: $showPrograms) {
+                ProgramsView()
+                    .environmentObject(programs)
             }
             .sheet(isPresented: $showHistory) {
                 HistoryView()

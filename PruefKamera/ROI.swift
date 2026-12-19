@@ -71,6 +71,18 @@ final class ROIStore: ObservableObject {
         reference = UIImage(contentsOfFile: referenceURL.path)?.cgImage
     }
 
+    /// Nach einem Programmwechsel neu laden.
+    func reloadFromDisk() {
+        Storage.ensure(directory)
+        if let data = UserDefaults.standard.data(forKey: Self.configKey),
+           let stored = try? JSONDecoder().decode(ROIConfig.self, from: data) {
+            config = stored
+        } else {
+            config = ROIConfig()
+        }
+        reference = UIImage(contentsOfFile: referenceURL.path)?.cgImage
+    }
+
     func setReference(_ image: CGImage) {
         reference = image
         if let data = JPEG.data(from: image, quality: 0.9) {

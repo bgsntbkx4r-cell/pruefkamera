@@ -279,6 +279,25 @@ final class AppModel: ObservableObject {
         saveStats()
     }
 
+    /// Nach einem Programmwechsel: Anzeige leeren und Statistik des neuen Programms laden.
+    func reloadForProgram() {
+        stopAuto()
+        lastRecord = nil
+        lastImage = nil
+        lastROI = nil
+        lastFeature = nil
+        lastAngle = 0
+        lastHeatmap = nil
+        info = nil
+        error = nil
+        if let data = UserDefaults.standard.data(forKey: Self.statsKey),
+           let stored = try? JSONDecoder().decode(Stats.self, from: data) {
+            stats = stored
+        } else {
+            stats = Stats()
+        }
+    }
+
     func resetStats() {
         stats = Stats()
         lastRecord = nil

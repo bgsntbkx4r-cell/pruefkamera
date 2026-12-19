@@ -42,6 +42,17 @@ enum AppSettings {
         static let llmPart = "llmPart"
     }
 
+    /// Einstellungen, die zu einem Prüfprogramm gehören (alles außer der Serveradresse des PCs).
+    static var programKeys: [String] {
+        [Key.fifoMax, Key.saveImages, Key.torchOn, Key.torchLevel, Key.tolerance, Key.triggerInterval, Key.tool,
+         Key.minIOConfidence, Key.camera, Key.showHeatmap, Key.unknownCheck, Key.unknownTolerance, Key.zoom,
+         Key.manualFocus, Key.lensPosition, Key.patchSize, Key.patchAreaRule, Key.patchFactor, Key.patchMinArea,
+         Key.llmModel, Key.llmSystem, Key.llmPrompt, Key.llmExamples, Key.llmExampleCount, Key.llmImageSize,
+         Key.llmTimeout, Key.llmMode, Key.llmQuestion, Key.llmYesMeans, Key.llmPart,
+         "roiConfig", "stats"]
+            + Augmentation.allCases.map(\.settingsKey)
+    }
+
     static func registerDefaults() {
         var augmentationDefaults: [String: Any] = [:]
         for augmentation in Augmentation.allCases {
@@ -130,6 +141,13 @@ enum AppSettings {
 
 /// Ordner im App-Speicher.
 enum Storage {
+    static var base: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0] }
+
+    /// Legt den Ordner wieder an, falls er (z. B. beim Programmwechsel) weggeräumt wurde.
+    static func ensure(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
     static func directory(_ name: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let url = base.appendingPathComponent(name, isDirectory: true)
