@@ -430,6 +430,7 @@ struct TeachPanel: View {
     @AppStorage(AppSettings.Key.tool) private var toolRaw = InspectionTool.anomaly.rawValue
     @State private var confirmDeleteAll = false
     @State private var showDraft = false
+    @State private var viewing: SampleInfo?
 
     var body: some View {
         VStack(spacing: 12) {
@@ -476,6 +477,7 @@ struct TeachPanel: View {
                     LazyHStack(spacing: 6) {
                         ForEach(Array(classifier.samples.reversed())) { sample in
                             SampleThumbnail(url: classifier.thumbnailURL(sample), label: sample.label)
+                                .onTapGesture { viewing = sample }
                                 .contextMenu {
                                     Button("Löschen", role: .destructive) { classifier.remove(sample) }
                                 }
@@ -483,7 +485,7 @@ struct TeachPanel: View {
                     }
                 }
                 .frame(height: 76)
-                Text("Lange drücken, um ein einzelnes Bild zu löschen.")
+                Text("Antippen zum Ansehen und Blättern, lange drücken zum Löschen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -495,6 +497,7 @@ struct TeachPanel: View {
             }
         }
         .sheet(isPresented: $showDraft) { LLMDraftSheet() }
+        .fullScreenCover(item: $viewing) { sample in SampleViewer(start: sample.id) }
         .confirmationDialog("Alle angelernten Bilder löschen?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
             Button("Alle löschen", role: .destructive) { classifier.removeAll() }
         }
