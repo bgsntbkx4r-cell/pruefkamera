@@ -41,6 +41,34 @@ enum Report {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("Pruefbericht-\(Exporter.safeName(options.programName))-\(stamp).pdf")
 
+        // Alles, was MainActor braucht, vorab sammeln (die Zeichen-Closure ist nicht isoliert).
+        let entries: [(date: Date, detail: String, image: UIImage?)] = nio.reversed().map { record in
+            var detail = ResultBanner.detail(record)
+            if let hint = record.llmHint { detail = hint + "\n" + detail }
+            if let error = record.llmError { detail += "\n" + error }
+            let image = record.hasImage
+                ? (UIImage(contentsOfFile: history.thumbnailURL(record).path) ?? UIImage(contentsOfFile: history.imageURL(record).path))
+                : nil
+            return (record.date, detail, image)
+        }
+        let programName = options.programName
+        let onlyNIO = options.onlyNIO
+        let header: [String] = {
+            var lines = ["Zeitraum: \(range)", "Erstellt: \(dateFormat.string(from: Date()))",
+                         "Werkzeug: \(AppSettings.tool.title)   ·   Kamera: \(AppSettings.camera.title)"]
+            if onlyNIO { lines.append("Filter: nur niO-Prüfungen") }
+            if AppSettings.tool == .llm {
+                lines.append("KI-Modell: \(AppSettings.llmModel)")
+                if AppSettings.llmMode == .question {
+                    lines.append("Prüffrage: \(AppSettings.llmQuestion) (Ja = \(AppSettings.llmYesMeans == .io ? "iO" : "niO"))")
+                }
+            }
+            return lines
+        }()
+        let fifoMax = AppSettings.fifoMax
+        let nioCount = nio.count
+        let total = records.count
+
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
         try renderer.writePDF(to: url) { context in
             var y: CGFloat = 0
@@ -50,7 +78,7 @@ enum Report {
                 context.beginPage()
                 page += 1
                 y = margin
-                let footer = "PrüfKamera \(version) · \(options.programName) · Seite \(page)"
+                let footer = "PrüfKamera \(version) · \(programName) · Seite \(page)"
                 draw(footer, font: small, color: .gray, at: CGPoint(x: margin, y: pageRect.height - margin + 12), width: width)
             }
             /// Neue Seite, falls `height` nicht mehr passt.
@@ -68,46 +96,34 @@ enum Report {
 
             newPage()
             text("Prüfbericht", title, spacing: 2)
-            text(options.programName.isEmpty ? "PrüfKamera" : options.programName, heading, color: .darkGray, spacing: 10)
-            text("Zeitraum: \(range)", body)
-            text("Erstellt: \(dateFormat.string(from: Date()))", body)
-            text("Werkzeug: \(AppSettings.tool.title)   ·   Kamera: \(AppSettings.camera.title)", body)
-            if options.onlyNIO { text("Filter: nur niO-Prüfungen", body) }
-            if AppSettings.tool == .llm {
-                text("KI-Modell: \(AppSettings.llmModel)", body)
-                if AppSettings.llmMode == .question {
-                    text("Prüffrage: \(AppSettings.llmQuestion) (Ja = \(AppSettings.llmYesMeans == .io ? "iO" : "niO"))", body)
-                }
-            }
+            text(programName.isEmpty ? "PrüfKamera" : programName, heading, color: .darkGray, spacing: 10)
+            for line in header { text(line, body) }
             y += 8
 
             text("Statistik", heading, spacing: 6)
-            let rate = records.isEmpty ? 0 : Double(nio.count) / Double(records.count) * 100
+            let rate = total == 0 ? 0 : Double(nioCount) / Double(total) * 100
             var lines = [
-                "Prüfungen: \(records.count)    iO: \(io)    niO: \(nio.count)    niO-Quote: \(String(format: "%.1f", rate)) %",
+                "Prüfungen: \(total)    iO: \(io)    niO: \(nioCount)    niO-Quote: \(String(format: "%.1f", rate)) %",
             ]
             if !durations.isEmpty {
                 let mean = durations.reduce(0, +) / durations.count
                 lines.append("Prüfzeit: Ø \(mean) ms, kürzeste \(durations.min()!) ms, längste \(durations.max()!) ms")
             }
-            lines.append("Quelle: Historie der App (FIFO-Speicher, höchstens \(AppSettings.fifoMax) Prüfungen).")
+            lines.append("Quelle: Historie der App (FIFO-Speicher, höchstens \(fifoMax) Prüfungen).")
             for line in lines { text(line, body) }
             y += 10
 
-            text(nio.isEmpty ? "Keine niO-Prüfungen im Zeitraum." : "niO-Prüfungen (\(nio.count))", heading, spacing: 8)
+            text(nioCount == 0 ? "Keine niO-Prüfungen im Zeitraum." : "niO-Prüfungen (\(nioCount))", heading, spacing: 8)
 
             let thumbW: CGFloat = 90, thumbH: CGFloat = 120
-            for record in nio.reversed() {
-                var detail = ResultBanner.detail(record)
-                if let hint = record.llmHint { detail = hint + "\n" + detail }
-                if let error = record.llmError { detail += "\n" + error }
+            for entry in entries {
+                let detail = entry.detail
                 let textW = width - thumbW - 12
                 let h = max(thumbH, height(of: detail, font: body, width: textW) + 18)
                 ensure(h + 10)
                 let top = y
                 var drewImage = false
-                if record.hasImage, let image = UIImage(contentsOfFile: history.thumbnailURL(record).path)
-                    ?? UIImage(contentsOfFile: history.imageURL(record).path) {
+                if let image = entry.image {
                     let box = CGRect(x: margin, y: top, width: thumbW, height: thumbH)
                     image.draw(in: aspectFit(image.size, in: box))
                     drewImage = true
@@ -118,7 +134,7 @@ enum Report {
                     draw("kein Bild", font: small, color: .gray, at: CGPoint(x: margin + 22, y: top + 54), width: thumbW)
                 }
                 let x = margin + thumbW + 12
-                draw(dateFormat.string(from: record.date) + "  ·  niO", font: heading, color: .systemRed,
+                draw(dateFormat.string(from: entry.date) + "  ·  niO", font: heading, color: .systemRed,
                      at: CGPoint(x: x, y: top), width: textW)
                 draw(detail, font: body, color: .black, at: CGPoint(x: x, y: top + 18), width: textW)
                 y = top + h + 6
@@ -130,7 +146,7 @@ enum Report {
         return url
     }
 
-    private static func height(of string: String, font: UIFont, width: CGFloat) -> CGFloat {
+    nonisolated private static func height(of string: String, font: UIFont, width: CGFloat) -> CGFloat {
         let rect = (string as NSString).boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
@@ -138,7 +154,7 @@ enum Report {
         return ceil(rect.height)
     }
 
-    private static func draw(_ string: String, font: UIFont, color: UIColor, at point: CGPoint, width: CGFloat) {
+    nonisolated private static func draw(_ string: String, font: UIFont, color: UIColor, at point: CGPoint, width: CGFloat) {
         let h = height(of: string, font: font, width: width)
         (string as NSString).draw(
             with: CGRect(x: point.x, y: point.y, width: width, height: h),
@@ -146,7 +162,7 @@ enum Report {
             attributes: [.font: font, .foregroundColor: color], context: nil)
     }
 
-    private static func aspectFit(_ size: CGSize, in box: CGRect) -> CGRect {
+    nonisolated private static func aspectFit(_ size: CGSize, in box: CGRect) -> CGRect {
         guard size.width > 0, size.height > 0 else { return box }
         let scale = min(box.width / size.width, box.height / size.height)
         let w = size.width * scale, h = size.height * scale
