@@ -143,6 +143,16 @@ struct HistoryDetail: View {
                             HeatmapToggle(isOn: $showHeatmap)
                         }
                     }
+                    .overlay(alignment: .topLeading) {
+                        // Ergebnis auf einen Blick, wie bei den angelernten Bildern.
+                        Text(record.verdict.rawValue)
+                            .font(.title3.weight(.heavy))
+                            .padding(.horizontal, 12).padding(.vertical, 4)
+                            .background(record.verdict.color, in: Capsule())
+                            .foregroundStyle(.white)
+                            .shadow(radius: 2)
+                            .padding(8)
+                    }
             } else {
                 ContentUnavailableView("Kein Bild gespeichert", systemImage: "photo")
             }
