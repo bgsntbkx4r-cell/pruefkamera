@@ -197,20 +197,38 @@ final class Classifier: ObservableObject {
         let minArea: Double? = areaRule ? AppSettings.patchMinArea : nil
         isPreparingPatch = true
         patchTask = Task { [weak self] in
-            let (features, result): ([UUID: PatchFeatures], Result<PatchCalibration, Error>) =
-                await Task.detached(priority: .userInitiated) {
-                    var features = cached
-                    for (sample, url) in items where features[sample.id] == nil {
-                        guard let image = Self.loadImage(url) else { continue }
-                        features[sample.id] = try? net.features(image, size: size)
-                    }
-                    let io = items.filter { $0.0.label == .io }.compactMap { features[$0.0.id] }
-                    let nio = items.filter { $0.0.label == .nio }.compactMap { features[$0.0.id] }
-                    let result = Result { try PatchEngine.calibrate(io: io, nio: nio, tolerance: tolerance, size: size, minArea: minArea) }
-                    return (features, result)
-                }.value
-            guard !Task.isCancelled, let self, size == self.patchFeatureSize else { return }
-            self.patchFeatures = features
+            // Kurz warten: Beim Ziehen eines Reglers kommt bei jedem Schritt ein neuer Aufruf.
+            // Nur der letzte soll das Bildnetz rechnen lassen.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let work = Task.detached(priority: .userInitiated) { () -> ([UUID: PatchFeatures], Result<PatchCalibration, Error>?) in
+                var features = cached
+                for (sample, url) in items where features[sample.id] == nil {
+                    // Abgebrochen: bisher berechnete Merkmale behalten, keine Schwelle berechnen.
+                    if Task.isCancelled { return (features, nil) }
+                    guard let image = Self.loadImage(url) else { continue }
+                    features[sample.id] = try? net.features(image, size: size)
+                }
+                if Task.isCancelled { return (features, nil) }
+                let io = items.filter { $0.0.label == .io }.compactMap { features[$0.0.id] }
+                let nio = items.filter { $0.0.label == .nio }.compactMap { features[$0.0.id] }
+                let result = Result { try PatchEngine.calibrate(io: io, nio: nio, tolerance: tolerance, size: size, minArea: minArea) }
+                return (features, result)
+            }
+            // Wird diese Aufgabe abgebrochen (neuer Aufruf), auch die Rechnung im Hintergrund abbrechen.
+            let (features, outcome) = await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard let self, size == self.patchFeatureSize else { return }
+            // Merkmale hängen nicht von Toleranz oder Flächen-Regel ab: auch aus abgebrochenen
+            // Rechnungen übernehmen, damit der nächste Aufruf sie nicht noch einmal rechnet.
+            let current = Set(self.samples.map(\.id))
+            for (id, feature) in features where current.contains(id) && self.patchFeatures[id] == nil {
+                self.patchFeatures[id] = feature
+            }
+            guard !Task.isCancelled, let result = outcome else { return }
             self.isPreparingPatch = false
             switch result {
             case .success(let calibration):

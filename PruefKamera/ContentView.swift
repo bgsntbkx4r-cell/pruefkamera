@@ -427,6 +427,7 @@ struct QualityRow: View {
 struct TeachPanel: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var classifier: Classifier
+    @EnvironmentObject private var trainer: Trainer
     @AppStorage(AppSettings.Key.tool) private var toolRaw = InspectionTool.anomaly.rawValue
     @State private var confirmDeleteAll = false
     @State private var showDraft = false
@@ -463,8 +464,10 @@ struct TeachPanel: View {
                     .font(.callout)
                 Spacer()
                 if !classifier.samples.isEmpty {
+                    // Während des Trainings liest Create ML die Bilddateien, deshalb nicht löschen.
                     Button("Alle löschen", role: .destructive) { confirmDeleteAll = true }
                         .font(.callout)
+                        .disabled(trainer.isTraining)
                 }
             }
 
@@ -480,6 +483,7 @@ struct TeachPanel: View {
                                 .onTapGesture { viewing = sample }
                                 .contextMenu {
                                     Button("Löschen", role: .destructive) { classifier.remove(sample) }
+                                        .disabled(trainer.isTraining)
                                 }
                         }
                     }

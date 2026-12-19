@@ -89,7 +89,13 @@ enum Exporter {
             for (source, target) in copyList {
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? fm.removeItem(at: target)
-                try fm.copyItem(at: source, to: target)
+                do {
+                    try fm.copyItem(at: source, to: target)
+                } catch {
+                    // Die laufende Prüfung hat das älteste Bild inzwischen aus dem FIFO gelöscht.
+                    // Das eine Bild fehlt dann im Export, der Rest wird trotzdem erstellt.
+                    if fm.fileExists(atPath: source.path) { throw error }
+                }
             }
             for (data, target) in heatList {
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -220,9 +226,16 @@ enum Exporter {
         return String(format: "%.4f", value)
     }
 
-    /// Text für die CSV: ohne Semikolon und Zeilenumbruch.
+    /// Freitext für die CSV: Zeilenumbrüche werden zu Leerzeichen, damit jede Prüfung eine Zeile bleibt.
+    /// Enthält der Text Semikolon oder Anführungszeichen, wird er nach RFC 4180 in Anführungszeichen
+    /// gesetzt (innere Anführungszeichen verdoppelt), damit Excel die Spalten nicht verschiebt.
     private static func csv(_ text: String?) -> String {
-        (text ?? "").replacingOccurrences(of: ";", with: ",").replacingOccurrences(of: "\n", with: " ")
+        let flat = (text ?? "")
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        guard flat.contains(";") || flat.contains("\"") else { return flat }
+        return "\"" + flat.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
     private static func flag(_ value: Bool?) -> String {

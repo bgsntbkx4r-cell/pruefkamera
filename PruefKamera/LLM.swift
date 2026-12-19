@@ -495,7 +495,7 @@ struct LLMSettingsSection: View {
                     }
                 }
                 Button {
-                    Task { await test() }
+                    Task { await test(pickModel: true) }
                 } label: {
                     HStack {
                         Text(models.isEmpty ? "Verbindung testen und Modelle laden" : "Modellliste aktualisieren")
@@ -564,10 +564,13 @@ struct LLMSettingsSection: View {
                 Text("Tipp: Im Modus „Anlernen“ kann das Modell mit „Prüftexte vom Modell erstellen lassen“ Beschreibung, erwartetes Teil und Frage aus einem iO-Bild vorschlagen. Bildzustand: Das Modell meldet vor der Entscheidung, ob das Bild bewertbar ist (normal, kein Teil, falsches Teil, mehrere Teile, zu dunkel, zu hell, unscharf/verdeckt, sonstiges). Alles außer „normal“ ergibt immer niO. Dazu schreibt es eine kurze Meldung für den Bediener, die die Entscheidung nicht verändert. Das erwartete Teil hilft ihm, falsche oder mehrere Teile zu erkennen. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
             }
         }
-        .task { if !server.isEmpty { await test() } }
+        .task { if !server.isEmpty { await test(pickModel: false) } }
     }
 
-    private func test() async {
+    /// pickModel: Nur wenn der Bediener selbst auf den Knopf drückt (oder noch kein Modell gewählt ist),
+    /// wird ein fehlendes Modell durch ein vorhandenes ersetzt. Das automatische Aktualisieren beim Öffnen
+    /// der Einstellungen ändert das Prüfmodell nie ohne Zutun.
+    private func test(pickModel: Bool) async {
         testing = true
         defer { testing = false }
         let start = Date()
@@ -579,10 +582,15 @@ struct LLMSettingsSection: View {
             if list.isEmpty {
                 status = "Server erreichbar (\(ms) ms), aber kein Modell vorhanden."
             } else {
-                if !list.contains(where: { $0.id == model }) {
+                let missing = !list.contains(where: { $0.id == model })
+                if missing && (pickModel || model.isEmpty) {
                     model = (list.first { $0.vision == true } ?? list.first { $0.id.lowercased().contains("vl") } ?? list[0]).id
                 }
-                status = "Verbunden (\(ms) ms), \(list.count) Modelle gefunden."
+                var text = "Verbunden (\(ms) ms), \(list.count) Modelle gefunden."
+                if missing && !pickModel && !model.isEmpty {
+                    text += " Das eingestellte Modell „\(model)“ ist nicht auf dem Server."
+                }
+                status = text
             }
         } catch {
             status = error.localizedDescription

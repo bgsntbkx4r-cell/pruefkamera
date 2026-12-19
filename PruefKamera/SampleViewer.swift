@@ -3,6 +3,7 @@ import SwiftUI
 /// Angelernte Bilder groß ansehen und durchblättern (neuestes zuerst, wie in der Leiste).
 struct SampleViewer: View {
     @EnvironmentObject private var classifier: Classifier
+    @EnvironmentObject private var trainer: Trainer
     @Environment(\.dismiss) private var dismiss
     @State private var selection: UUID
     @State private var confirmDelete = false
@@ -34,7 +35,8 @@ struct SampleViewer: View {
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Löschen", role: .destructive) { confirmDelete = true }
-                        .disabled(index == nil)
+                        // Während des Trainings liest Create ML die Bilddateien.
+                        .disabled(index == nil || trainer.isTraining)
                 }
             }
             .confirmationDialog("Dieses angelernte Bild löschen?", isPresented: $confirmDelete, titleVisibility: .visible) {
