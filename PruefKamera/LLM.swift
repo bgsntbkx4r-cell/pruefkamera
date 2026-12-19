@@ -278,18 +278,69 @@ enum LLMClient {
         throw AppError(message: "KI-Antwort enthält kein lesbares Ergebnis: \(text.prefix(120))")
     }
 
-    /// Liste der geladenen Modelle (GET /v1/models).
-    static func models(server: String, timeout: Double = 5) async throws -> [String] {
+    /// Ein Modell auf dem Server. `vision`/`loaded` sind nil, wenn der Server das nicht verrät.
+    struct ModelInfo: Hashable {
+        let id: String
+        let vision: Bool?
+        let loaded: Bool?
+
+        var label: String {
+            var tags: [String] = []
+            if vision == true { tags.append("Bild") }
+            if vision == false { tags.append("nur Text") }
+            if loaded == true { tags.append("geladen") }
+            return tags.isEmpty ? id : "\(id) (\(tags.joined(separator: ", ")))"
+        }
+    }
+
+    /// Verfügbare Modelle. Zuerst LM Studios eigene Liste (zeigt alle heruntergeladenen Modelle mit Typ),
+    /// sonst die OpenAI-kompatible Liste GET /v1/models. Text-Einbettungsmodelle werden ausgeblendet.
+    static func models(server: String, timeout: Double = 5) async throws -> [ModelInfo] {
         guard let base = baseURL(server) else { throw AppError(message: "Serveradresse ungültig.") }
-        var request = URLRequest(url: base.appendingPathComponent("v1/models"))
-        request.timeoutInterval = timeout
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status < 300,
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let list = json["data"] as? [[String: Any]]
-        else { throw AppError(message: "Server erreichbar, aber keine Modellliste (Status \(status)).") }
+        func get(_ path: String) async throws -> (Int, [[String: Any]]?) {
+            var request = URLRequest(url: base.appendingPathComponent(path))
+            request.timeoutInterval = timeout
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return (status, (json?["data"] as? [[String: Any]]) ?? (json?["models"] as? [[String: Any]]))
+        }
+        if let (status, list) = try? await get("api/v0/models"), status < 300, let list, !list.isEmpty {
+            let models = list.compactMap { entry -> ModelInfo? in
+                guard let id = (entry["id"] as? String) ?? (entry["key"] as? String) else { return nil }
+                let type = (entry["type"] as? String)?.lowercased()
+                if type == "embeddings" || type == "embedding" { return nil }
+                let vision: Bool? = type.map { $0 == "vlm" } ?? (entry["vision"] as? Bool)
+                let loaded: Bool? = (entry["state"] as? String).map { $0 == "loaded" }
+                return ModelInfo(id: id, vision: vision, loaded: loaded)
+            }
+            if !models.isEmpty { return models }
+        }
+        let (status, list) = try await get("v1/models")
+        guard status < 300, let list else {
+            throw AppError(message: "Server erreichbar, aber keine Modellliste (Status \(status)).")
+        }
         return list.compactMap { $0["id"] as? String }
+            .filter { !$0.lowercased().contains("embed") }
+            .map { ModelInfo(id: $0, vision: nil, loaded: nil) }
+    }
+
+    /// Gespeicherte Modellliste (damit die Auswahl auch nach einem Neustart der App da ist).
+    static var savedModels: [ModelInfo] {
+        get {
+            (UserDefaults.standard.array(forKey: "llmModelList") as? [[String: Any]] ?? []).compactMap { d in
+                guard let id = d["id"] as? String else { return nil }
+                return ModelInfo(id: id, vision: d["vision"] as? Bool, loaded: d["loaded"] as? Bool)
+            }
+        }
+        set {
+            UserDefaults.standard.set(newValue.map { m -> [String: Any] in
+                var d: [String: Any] = ["id": m.id]
+                if let v = m.vision { d["vision"] = v }
+                if let l = m.loaded { d["loaded"] = l }
+                return d
+            }, forKey: "llmModelList")
+        }
     }
 
     private static func post(_ url: URL, body: [String: Any], timeout: Double) async throws -> (Int, Data) {
@@ -325,7 +376,7 @@ struct LLMSettingsSection: View {
     @AppStorage(AppSettings.Key.llmPart) private var part = ""
 
     @State private var status: String?
-    @State private var models: [String] = []
+    @State private var models: [LLMClient.ModelInfo] = LLMClient.savedModels
     @State private var testing = false
 
     var body: some View {
@@ -341,14 +392,22 @@ struct LLMSettingsSection: View {
                         .autocorrectionDisabled()
                 } else {
                     Picker("Modell", selection: $model) {
-                        ForEach(models.contains(model) ? models : [model] + models, id: \.self) { Text($0).tag($0) }
+                        if !models.contains(where: { $0.id == model }) {
+                            Text("\(model) (nicht auf dem Server)").tag(model)
+                        }
+                        ForEach(models, id: \.id) { Text($0.label).tag($0.id) }
+                    }
+                    .pickerStyle(.navigationLink)
+                    if let selected = models.first(where: { $0.id == model }), selected.vision == false {
+                        Text("Dieses Modell kann keine Bilder verarbeiten. Bitte ein Bild-Sprachmodell wählen (z. B. Qwen2.5-VL oder Gemma 3).")
+                            .font(.footnote).foregroundStyle(.orange)
                     }
                 }
                 Button {
                     Task { await test() }
                 } label: {
                     HStack {
-                        Text("Verbindung testen und Modelle laden")
+                        Text(models.isEmpty ? "Verbindung testen und Modelle laden" : "Modellliste aktualisieren")
                         if testing { Spacer(); ProgressView() }
                     }
                 }
@@ -359,7 +418,7 @@ struct LLMSettingsSection: View {
             } header: {
                 Text("KI-Sprachmodell: Verbindung")
             } footer: {
-                Text("Adresse des PCs mit LM Studio im selben Netz, Port 1234. In LM Studio unter „Developer“ den Server starten und „Im lokalen Netzwerk bereitstellen“ einschalten; in der Windows-Firewall Port 1234 freigeben. Die IP-Adresse des PCs zeigt LM Studio dort an.")
+                Text("Die Modellliste zeigt alle in LM Studio heruntergeladenen Modelle; „Bild“ = kann Bilder verarbeiten. Ein nicht geladenes Modell lädt LM Studio bei der ersten Prüfung selbst (das dauert einmalig etwas länger). Adresse des PCs mit LM Studio im selben Netz, Port 1234. In LM Studio unter „Developer“ den Server starten und „Im lokalen Netzwerk bereitstellen“ einschalten; in der Windows-Firewall Port 1234 freigeben. Die IP-Adresse des PCs zeigt LM Studio dort an.")
             }
 
             Section {
@@ -414,6 +473,7 @@ struct LLMSettingsSection: View {
                 Text("Bildzustand: Das Modell meldet vor der Entscheidung, ob das Bild bewertbar ist (normal, kein Teil, falsches Teil, mehrere Teile, zu dunkel, zu hell, unscharf/verdeckt, sonstiges). Alles außer „normal“ ergibt immer niO. Dazu schreibt es eine kurze Meldung für den Bediener, die die Entscheidung nicht verändert. Das erwartete Teil hilft ihm, falsche oder mehrere Teile zu erkennen. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
             }
         }
+        .task { if !server.isEmpty { await test() } }
     }
 
     private func test() async {
@@ -423,12 +483,15 @@ struct LLMSettingsSection: View {
         do {
             let list = try await LLMClient.models(server: server)
             models = list
+            LLMClient.savedModels = list
             let ms = Int(Date().timeIntervalSince(start) * 1000)
             if list.isEmpty {
-                status = "Server erreichbar (\(ms) ms), aber kein Modell geladen."
+                status = "Server erreichbar (\(ms) ms), aber kein Modell vorhanden."
             } else {
-                if !list.contains(model) { model = list.first { $0.lowercased().contains("vl") } ?? list[0] }
-                status = "Verbunden (\(ms) ms). Modelle: \(list.joined(separator: ", "))"
+                if !list.contains(where: { $0.id == model }) {
+                    model = (list.first { $0.vision == true } ?? list.first { $0.id.lowercased().contains("vl") } ?? list[0]).id
+                }
+                status = "Verbunden (\(ms) ms), \(list.count) Modelle gefunden."
             }
         } catch {
             status = error.localizedDescription

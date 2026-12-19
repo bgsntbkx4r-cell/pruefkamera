@@ -57,7 +57,7 @@ Das ROI-Bild geht an ein Bild-Sprachmodell auf einem PC im selben Netz. Getestet
 3. LM Studio in der Windows-Firewall für private Netzwerke erlauben (Port 1234).
 
 **In der App** (Einstellungen → Prüfwerkzeug „KI-Sprachmodell (PC)“):
-1. Serveradresse eintragen, z. B. `http://192.168.178.20:1234`, und **„Verbindung testen und Modelle laden“** antippen. iOS fragt einmal nach dem Zugriff aufs lokale Netzwerk.
+1. Serveradresse eintragen, z. B. `http://192.168.178.20:1234`, und **„Verbindung testen und Modelle laden“** antippen. iOS fragt einmal nach dem Zugriff aufs lokale Netzwerk. Danach wählst du das Modell aus einer Liste aller in LM Studio heruntergeladenen Modelle (markiert mit „Bild“, wenn es Bilder verarbeiten kann, und „geladen“). Die Liste wird beim Öffnen der Einstellungen automatisch aktualisiert.
 2. **Anwendung beschreiben** und das **erwartete Teil** eintragen (z. B. „ein Kugelschreiber“).
 3. **Prüfart** wählen:
    - **Ja/Nein-Frage** (empfohlen): eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“, und festlegen, ob „Ja“ iO oder niO bedeutet. Das Modell beantwortet nur die Frage, iO/niO bestimmt die App.
