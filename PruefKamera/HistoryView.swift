@@ -24,7 +24,7 @@ struct HistoryView: View {
             .navigationTitle("Historie (\(history.records.count))")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: InspectionRecord.self) { record in
-                HistoryDetail(record: record, imageURL: history.imageURL(record))
+                HistoryPager(start: record.id)
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -76,6 +76,34 @@ struct HistoryRow: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// Blättern durch die Historie: nach links wischen = ältere Prüfung, nach rechts = neuere.
+struct HistoryPager: View {
+    @EnvironmentObject private var history: HistoryStore
+    @State private var selection: UUID
+
+    init(start: UUID) {
+        _selection = State(initialValue: start)
+    }
+
+    private var list: [InspectionRecord] { Array(history.records.reversed()) }
+
+    var body: some View {
+        let list = self.list
+        let index = list.firstIndex { $0.id == selection } ?? 0
+        TabView(selection: $selection) {
+            ForEach(list) { record in
+                ScrollView {
+                    HistoryDetail(record: record, imageURL: history.imageURL(record))
+                }
+                .tag(record.id)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .navigationTitle(list.isEmpty ? "Historie" : "\(list[index].verdict.rawValue) · \(index + 1) / \(list.count)")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -133,7 +161,5 @@ struct HistoryDetail: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(record.verdict.rawValue)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
