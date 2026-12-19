@@ -70,6 +70,16 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
             DispatchQueue.main.async { self.isRunning = self.session.isRunning }
             self.setStatus("Kamera läuft")
             self.applyTorchLocked(on: AppSettings.torchOn, level: AppSettings.torchLevel)
+            self.restoreLockLater()
+        }
+    }
+
+    /// Gespeicherte Fixierung wiederherstellen, nachdem Belichtung und Fokus sich eingestellt haben.
+    private func restoreLockLater() {
+        guard AppSettings.exposureLocked else { return }
+        sessionQueue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard AppSettings.exposureLocked else { return }
+            self?.setLocked(true, persist: false)
         }
     }
 
@@ -79,6 +89,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
             guard let self else { return }
             self.configureLocked(choice: choice)
             self.applyTorchLocked(on: AppSettings.torchOn, level: AppSettings.torchLevel)
+            self.restoreLockLater()
         }
     }
 
@@ -221,7 +232,9 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     // MARK: Belichtung, Fokus, Weißabgleich
 
     /// Fixiert die aktuellen Werte, damit jede Aufnahme gleich aussieht.
-    func setLocked(_ locked: Bool) {
+    /// `persist`: als Einstellung des Programms merken (wird nach Neustart und Kamerawechsel wiederhergestellt).
+    func setLocked(_ locked: Bool, persist: Bool = true) {
+        if persist { UserDefaults.standard.set(locked, forKey: AppSettings.Key.exposureLocked) }
         sessionQueue.async { [weak self] in
             guard let self, let device = self.device else { return }
             do {

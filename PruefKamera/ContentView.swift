@@ -140,9 +140,9 @@ extension ContentView {
         if roi.config.enabled {
             switch mode {
             case .roi:
-                ROIOverlay(rect: $roi.config.rect, color: .yellow, editable: true)
+                ROIOverlay(rect: $roi.config.rect, color: .yellow, editable: !model.isSetupLocked)
                 if usesFeature {
-                    ROIOverlay(rect: $roi.config.featureRect, color: .cyan, editable: true)
+                    ROIOverlay(rect: $roi.config.featureRect, color: .cyan, editable: !model.isSetupLocked)
                 }
             case .inspect:
                 if let found = model.lastROI, let verdict = model.lastRecord?.verdict {
@@ -452,6 +452,8 @@ struct TeachPanel: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            CameraControls()
+
             HStack(spacing: 12) {
                 teachButton(.io)
                 teachButton(.nio)

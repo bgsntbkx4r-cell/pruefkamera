@@ -93,6 +93,8 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    SetupLockBanner()
+                    Group {
                     Picker("Kamera", selection: $cameraRaw) {
                         ForEach(camera.availableChoices) { choice in
                             Text(choice.title).tag(choice.rawValue)
@@ -112,6 +114,8 @@ struct SettingsView: View {
                             Slider(value: $lensPosition, in: 0...1, step: 0.01)
                         }
                     }
+                }
+                .disabled(model.isSetupLocked)
                 } header: {
                     Text("Kamera und Optik")
                 } footer: {
@@ -119,6 +123,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Group {
                     Toggle("iPhone-Licht", isOn: $torchOn)
                     if torchOn {
                         VStack(alignment: .leading) {
@@ -129,10 +134,12 @@ struct SettingsView: View {
                     Button(camera.isLocked ? "Belichtung und Fokus freigeben" : "Belichtung und Fokus fixieren") {
                         camera.setLocked(!camera.isLocked)
                     }
+                }
+                .disabled(model.isSetupLocked)
                 } header: {
                     Text("Licht und Belichtung")
                 } footer: {
-                    Text("Richte Teil und Licht ein, warte bis das Bild scharf ist, und fixiere dann. So sehen alle Aufnahmen gleich aus. Nach einem Neustart der App bitte erneut fixieren.")
+                    Text("Richte Teil und Licht ein, warte bis das Bild scharf ist, und fixiere dann. So sehen alle Aufnahmen gleich aus. Die Fixierung wird mit dem Programm gespeichert und nach einem Neustart wiederhergestellt. Beim ersten Anlernen fixiert die App automatisch. Sind Teile angelernt, sind Kamera, Licht und ROI gesperrt; entsperren kannst du im Modus „Anlernen“ unter „Kamera einstellen“.")
                 }
 
                 Section {

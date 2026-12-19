@@ -195,8 +195,8 @@ final class ProgramStore: ObservableObject {
         model.trainer.reloadFromDisk()
         model.reloadForProgram()
         let camera = model.camera
-        camera.setLocked(false)
-        camera.selectCamera(AppSettings.camera)
+        camera.setLocked(false, persist: false)
+        camera.selectCamera(AppSettings.camera)   // stellt eine gespeicherte Fixierung wieder her
         camera.applyLens()
         camera.setTorch(on: AppSettings.torchOn, level: AppSettings.torchLevel)
     }

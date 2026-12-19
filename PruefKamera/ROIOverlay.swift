@@ -90,6 +90,8 @@ struct ROIPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            SetupLockBanner()
+            Group {
             Toggle("ROI verwenden", isOn: $roi.config.enabled)
 
             if roi.config.enabled {
@@ -135,6 +137,8 @@ struct ROIPanel: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            }
+            .disabled(model.isSetupLocked)
 
             if let error = model.error {
                 Text(error).font(.callout).foregroundStyle(.red)

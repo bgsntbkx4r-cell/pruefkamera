@@ -40,6 +40,7 @@ enum AppSettings {
         static let llmQuestion = "llmQuestion"
         static let llmYesMeans = "llmYesMeans"
         static let llmPart = "llmPart"
+        static let exposureLocked = "exposureLocked"
     }
 
     /// Einstellungen, die zu einem Prüfprogramm gehören (alles außer der Serveradresse des PCs).
@@ -49,7 +50,7 @@ enum AppSettings {
          Key.manualFocus, Key.lensPosition, Key.patchSize, Key.patchAreaRule, Key.patchFactor, Key.patchMinArea,
          Key.llmModel, Key.llmSystem, Key.llmPrompt, Key.llmExamples, Key.llmExampleCount, Key.llmImageSize,
          Key.llmTimeout, Key.llmMode, Key.llmQuestion, Key.llmYesMeans, Key.llmPart,
-         "roiConfig", "stats"]
+         Key.exposureLocked, "roiConfig", "stats"]
             + Augmentation.allCases.map(\.settingsKey)
     }
 
@@ -136,6 +137,7 @@ enum AppSettings {
     static var llmQuestion: String { UserDefaults.standard.string(forKey: Key.llmQuestion) ?? LLMClient.defaultQuestion }
     static var llmPart: String { UserDefaults.standard.string(forKey: Key.llmPart) ?? "" }
     static var llmYesMeans: Verdict { Verdict(rawValue: UserDefaults.standard.string(forKey: Key.llmYesMeans) ?? "") ?? .nio }
+    static var exposureLocked: Bool { UserDefaults.standard.bool(forKey: Key.exposureLocked) }
     static var triggerInterval: Double { max(0.5, UserDefaults.standard.double(forKey: Key.triggerInterval)) }
 }
 

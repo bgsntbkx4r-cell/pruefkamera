@@ -28,6 +28,8 @@ final class AppModel: ObservableObject {
     @Published var info: String?
     @Published var error: String?
     @Published private(set) var stats: Stats
+    /// Kamera und ROI trotz angelernter Teile vorübergehend freigegeben (bis zum nächsten Anlernen).
+    @Published var setupUnlocked = false
 
     let camera: CameraModel
     let classifier: Classifier
@@ -282,6 +284,7 @@ final class AppModel: ObservableObject {
     /// Nach einem Programmwechsel: Anzeige leeren und Statistik des neuen Programms laden.
     func reloadForProgram() {
         stopAuto()
+        setupUnlocked = false
         lastRecord = nil
         lastImage = nil
         lastROI = nil
@@ -336,9 +339,18 @@ final class AppModel: ObservableObject {
                 }
                 return (try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid), roiResult.image)
             }.value
+            let wasEmpty = classifier.samples.isEmpty
             try classifier.add(label: label, prints: prints, image: cropped)
             error = nil
             info = "\(label.rawValue)-Teil angelernt (\(classifier.count(label)) insgesamt)."
+            setupUnlocked = false
+            if wasEmpty && !camera.isLocked {
+                // Ab dem ersten angelernten Teil sollen alle Aufnahmen gleich belichtet sein.
+                camera.setLocked(true)
+                info! += " Belichtung und Fokus wurden fixiert, Kamera und ROI sind gesperrt."
+            } else if wasEmpty {
+                info! += " Kamera und ROI sind jetzt gesperrt."
+            }
         } catch {
             self.error = error.localizedDescription
         }
