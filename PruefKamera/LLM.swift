@@ -291,7 +291,7 @@ enum LLMClient {
         guard let base = baseURL(server) else { throw AppError(message: "Serveradresse ungültig.") }
         let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
         var task = """
-        Du richtest eine automatische Prüfkamera in einer Fertigungs- oder Montagelinie ein.         Das erste Bild zeigt ein Teil im Gutzustand (iO). Erstelle daraus die Texte für die spätere Prüfung, sachlich und auf Deutsch:
+        Du richtest eine automatische Prüfkamera in einer Fertigungs- oder Montagelinie ein. Das erste Bild zeigt ein Teil im Gutzustand (iO). Erstelle daraus die Texte für die spätere Prüfung, sachlich und auf Deutsch:
         - anwendung: 2 bis 4 Sätze. Beginne mit „Du bist die Prüfkamera einer Fertigungslinie.“ Beschreibe dann das Teil im Gutzustand so genau, dass man es wiedererkennt (Form, Farbe, wichtige Merkmale, Lage), und worauf bei der Prüfung zu achten ist. Beschreibe nur das Teil, nicht den Hintergrund.
         - erwartetes_teil: kurze Bezeichnung des Teils mit Artikel, z. B. „ein Kugelschreiber“.
         - frage: eine einzige Ja/Nein-Frage zu einem sichtbaren Prüfmerkmal. Sie muss für das iO-Bild mit „ja“ beantwortet werden, z. B. „Ist die Schraube vollständig eingedreht?“.
