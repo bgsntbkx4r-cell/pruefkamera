@@ -297,12 +297,10 @@ enum LLMClient {
         - frage: eine einzige Ja/Nein-Frage zu einem sichtbaren Prüfmerkmal. Sie muss für das iO-Bild mit „ja“ beantwortet werden, z. B. „Ist die Schraube vollständig eingedreht?“.
         """
         if nio != nil {
-            task += "
-Das zweite Bild zeigt ein fehlerhaftes Teil (niO). Wähle die Frage so, dass sie genau den Unterschied zwischen iO und niO prüft: iO-Bild = ja, niO-Bild = nein."
+            task += "\nDas zweite Bild zeigt ein fehlerhaftes Teil (niO). Wähle die Frage so, dass sie genau den Unterschied zwischen iO und niO prüft: iO-Bild = ja, niO-Bild = nein."
         }
         if !focus.isEmpty {
-            task += "
-Der Anwender sagt, worauf es ankommt: \(focus). Die Frage soll genau das prüfen."
+            task += "\nDer Anwender sagt, worauf es ankommt: \(focus). Die Frage soll genau das prüfen."
         }
         var content: [[String: Any]] = [["type": "text", "text": task], ["type": "text", "text": "Bild 1 (iO):"], imagePart(io)]
         if let nio {
