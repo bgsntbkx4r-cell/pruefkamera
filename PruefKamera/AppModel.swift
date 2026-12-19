@@ -325,6 +325,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: KI-Sprachmodell: Texte vorschlagen lassen
+
+    /// Nimmt das aktuelle Kamerabild (ROI-Ausschnitt) als iO-Bild und lässt das Modell die Prüftexte vorschlagen.
+    /// Optional geht das zuletzt angelernte niO-Teil als Gegenbeispiel mit.
+    func draftLLMTexts(focus: String, withNIO: Bool) async throws -> LLMClient.Draft {
+        guard !AppSettings.llmServer.isEmpty else {
+            throw AppError(message: "Bitte zuerst in den Einstellungen die Adresse des KI-Servers eintragen.")
+        }
+        guard let image = await camera.captureFrame() else { throw AppError(message: "Kein Kamerabild erhalten.") }
+        let roiConfig = roi.config
+        let reference = roi.reference
+        let roiResult = await Task.detached(priority: .userInitiated) {
+            ROIProcessor.apply(image, config: roiConfig, reference: reference)
+        }.value
+        guard roiResult.found else { throw AppError(message: "Teil im Suchbereich nicht gefunden.") }
+        let size = CGFloat(AppSettings.llmImageSize)
+        guard let io = LLMClient.jpeg(roiResult.image, maxSide: size) else { throw AppError(message: "Bild konnte nicht verpackt werden.") }
+        var nio: Data?
+        if withNIO, let sample = classifier.samples.last(where: { $0.label == .nio }),
+           let img = Classifier.loadImage(classifier.trainingImageURL(sample)) {
+            nio = LLMClient.jpeg(img, maxSide: size)
+        }
+        return try await LLMClient.describe(io: io, nio: nio, focus: focus, server: AppSettings.llmServer,
+                                            model: AppSettings.llmModel, timeout: AppSettings.llmTimeout)
+    }
+
     // MARK: Training
 
     func train() async {

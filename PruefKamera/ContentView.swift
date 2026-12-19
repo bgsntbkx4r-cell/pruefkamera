@@ -429,6 +429,7 @@ struct TeachPanel: View {
     @EnvironmentObject private var classifier: Classifier
     @AppStorage(AppSettings.Key.tool) private var toolRaw = InspectionTool.anomaly.rawValue
     @State private var confirmDeleteAll = false
+    @State private var showDraft = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -442,6 +443,13 @@ struct TeachPanel: View {
             } else if toolRaw == InspectionTool.patch.rawValue {
                 QualityRow(fine: true)
             } else if toolRaw == InspectionTool.llm.rawValue {
+                Button {
+                    showDraft = true
+                } label: {
+                    Label("Prüftexte vom Modell erstellen lassen", systemImage: "text.badge.star")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
                 Text("Das KI-Sprachmodell braucht kein Anlernen. Angelernte Teile dienen nur als Beispielbilder, wenn „Beispielbilder mitschicken“ eingeschaltet ist.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -486,6 +494,7 @@ struct TeachPanel: View {
                 Text(info).font(.callout).foregroundStyle(.secondary)
             }
         }
+        .sheet(isPresented: $showDraft) { LLMDraftSheet() }
         .confirmationDialog("Alle angelernten Bilder löschen?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
             Button("Alle löschen", role: .destructive) { classifier.removeAll() }
         }

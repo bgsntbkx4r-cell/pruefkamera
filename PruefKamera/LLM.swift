@@ -278,6 +278,88 @@ enum LLMClient {
         throw AppError(message: "KI-Antwort enthält kein lesbares Ergebnis: \(text.prefix(120))")
     }
 
+    /// Vorschlag für die Prüftexte, vom Modell aus einem iO-Bild erstellt.
+    struct Draft {
+        var application: String
+        var part: String
+        var question: String
+    }
+
+    /// Lässt das Modell aus einem iO-Bild (und optional einem niO-Bild) Anwendungsbeschreibung,
+    /// erwartetes Teil und eine Ja/Nein-Prüffrage vorschlagen. Die Frage ist so gestellt, dass „ja“ = iO.
+    static func describe(io: Data, nio: Data?, focus: String, server: String, model: String, timeout: Double) async throws -> Draft {
+        guard let base = baseURL(server) else { throw AppError(message: "Serveradresse ungültig.") }
+        let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
+        var task = """
+        Du richtest eine automatische Prüfkamera in einer Fertigungs- oder Montagelinie ein.         Das erste Bild zeigt ein Teil im Gutzustand (iO). Erstelle daraus die Texte für die spätere Prüfung, sachlich und auf Deutsch:
+        - anwendung: 2 bis 4 Sätze. Beginne mit „Du bist die Prüfkamera einer Fertigungslinie.“ Beschreibe dann das Teil im Gutzustand so genau, dass man es wiedererkennt (Form, Farbe, wichtige Merkmale, Lage), und worauf bei der Prüfung zu achten ist. Beschreibe nur das Teil, nicht den Hintergrund.
+        - erwartetes_teil: kurze Bezeichnung des Teils mit Artikel, z. B. „ein Kugelschreiber“.
+        - frage: eine einzige Ja/Nein-Frage zu einem sichtbaren Prüfmerkmal. Sie muss für das iO-Bild mit „ja“ beantwortet werden, z. B. „Ist die Schraube vollständig eingedreht?“.
+        """
+        if nio != nil {
+            task += "
+Das zweite Bild zeigt ein fehlerhaftes Teil (niO). Wähle die Frage so, dass sie genau den Unterschied zwischen iO und niO prüft: iO-Bild = ja, niO-Bild = nein."
+        }
+        if !focus.isEmpty {
+            task += "
+Der Anwender sagt, worauf es ankommt: \(focus). Die Frage soll genau das prüfen."
+        }
+        var content: [[String: Any]] = [["type": "text", "text": task], ["type": "text", "text": "Bild 1 (iO):"], imagePart(io)]
+        if let nio {
+            content.append(["type": "text", "text": "Bild 2 (niO):"])
+            content.append(imagePart(nio))
+        }
+        let schema: [String: Any] = [
+            "type": "json_schema",
+            "json_schema": [
+                "name": "pruefvorschlag",
+                "strict": true,
+                "schema": [
+                    "type": "object",
+                    "properties": [
+                        "anwendung": ["type": "string"],
+                        "erwartetes_teil": ["type": "string"],
+                        "frage": ["type": "string"],
+                    ] as [String: Any],
+                    "required": ["anwendung", "erwartetes_teil", "frage"],
+                    "additionalProperties": false,
+                ] as [String: Any],
+            ] as [String: Any],
+        ]
+        var body: [String: Any] = [
+            "model": model,
+            "temperature": 0,
+            "max_tokens": 600,
+            "stream": false,
+            "messages": [
+                ["role": "system", "content": "Antworte ausschließlich mit JSON: {\"anwendung\": \"...\", \"erwartetes_teil\": \"...\", \"frage\": \"...\"}."],
+                ["role": "user", "content": content],
+            ],
+            "response_format": schema,
+        ]
+        let url = base.appendingPathComponent("v1/chat/completions")
+        var (status, data) = try await post(url, body: body, timeout: max(timeout, 30))
+        if status >= 400 && status < 500 {
+            body["response_format"] = nil
+            (status, data) = try await post(url, body: body, timeout: max(timeout, 30))
+        }
+        guard status < 300 else {
+            throw AppError(message: "KI-Server antwortet mit Fehler \(status): \((String(data: data, encoding: .utf8) ?? "").prefix(200))")
+        }
+        guard
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let choices = json["choices"] as? [[String: Any]],
+            let message = choices.first?["message"] as? [String: Any],
+            var text = message["content"] as? String
+        else { throw AppError(message: "Antwort des KI-Servers nicht lesbar.") }
+        if let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}"), a < b { text = String(text[a...b]) }
+        guard let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
+            throw AppError(message: "KI-Antwort enthält keinen lesbaren Vorschlag: \(text.prefix(120))")
+        }
+        func field(_ k: String) -> String { ((obj[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        return Draft(application: field("anwendung"), part: field("erwartetes_teil"), question: field("frage"))
+    }
+
     /// Ein Modell auf dem Server. `vision`/`loaded` sind nil, wenn der Server das nicht verrät.
     struct ModelInfo: Hashable {
         let id: String
@@ -470,7 +552,7 @@ struct LLMSettingsSection: View {
             } header: {
                 Text("KI-Sprachmodell: Prüfung")
             } footer: {
-                Text("Bildzustand: Das Modell meldet vor der Entscheidung, ob das Bild bewertbar ist (normal, kein Teil, falsches Teil, mehrere Teile, zu dunkel, zu hell, unscharf/verdeckt, sonstiges). Alles außer „normal“ ergibt immer niO. Dazu schreibt es eine kurze Meldung für den Bediener, die die Entscheidung nicht verändert. Das erwartete Teil hilft ihm, falsche oder mehrere Teile zu erkennen. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
+                Text("Tipp: Im Modus „Anlernen“ kann das Modell mit „Prüftexte vom Modell erstellen lassen“ Beschreibung, erwartetes Teil und Frage aus einem iO-Bild vorschlagen. Bildzustand: Das Modell meldet vor der Entscheidung, ob das Bild bewertbar ist (normal, kein Teil, falsches Teil, mehrere Teile, zu dunkel, zu hell, unscharf/verdeckt, sonstiges). Alles außer „normal“ ergibt immer niO. Dazu schreibt es eine kurze Meldung für den Bediener, die die Entscheidung nicht verändert. Das erwartete Teil hilft ihm, falsche oder mehrere Teile zu erkennen. Ja/Nein-Frage (empfohlen): Das Modell beschreibt, was es sieht, und beantwortet nur eine beobachtbare Frage, z. B. „Ist die Kugelschreibermine sichtbar?“. Ob „Ja“ iO oder niO bedeutet, legt die App fest. Freie Anweisung: Das Modell entscheidet iO/niO selbst. In beiden Fällen schreibt es zuerst die Beobachtung und entscheidet danach. Das Modell merkt sich zwischen zwei Prüfungen nichts: Beschreibung, Anweisung und, falls eingeschaltet, die Beispielbilder werden bei jeder Prüfung mitgeschickt. Beispielbilder sind die zuletzt angelernten iO- und niO-Teile. Jedes Bild verlängert die Antwortzeit. Antwortet der Server nicht, ist das Ergebnis niO mit Hinweis.")
             }
         }
         .task { if !server.isEmpty { await test() } }
