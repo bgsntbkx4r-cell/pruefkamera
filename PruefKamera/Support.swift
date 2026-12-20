@@ -41,6 +41,8 @@ enum AppSettings {
         static let llmYesMeans = "llmYesMeans"
         static let llmPart = "llmPart"
         static let exposureLocked = "exposureLocked"
+        /// Werte der Fixierung (Belichtungszeit, ISO, Weißabgleich, Fokus) und die Kamera, zu der sie gehören.
+        static let exposureValues = "exposureValues"
         static let showOverlay = "showOverlay"
     }
 
@@ -51,7 +53,7 @@ enum AppSettings {
          Key.manualFocus, Key.lensPosition, Key.patchSize, Key.patchAreaRule, Key.patchFactor, Key.patchMinArea,
          Key.llmModel, Key.llmSystem, Key.llmPrompt, Key.llmExamples, Key.llmExampleCount, Key.llmImageSize,
          Key.llmTimeout, Key.llmMode, Key.llmQuestion, Key.llmYesMeans, Key.llmPart,
-         Key.exposureLocked, Key.showOverlay, "roiConfig", "stats"]
+         Key.exposureLocked, Key.exposureValues, Key.showOverlay, "roiConfig", "stats"]
             + Augmentation.allCases.map(\.settingsKey)
     }
 

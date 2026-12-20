@@ -162,15 +162,17 @@ struct SettingsView: View {
                             Slider(value: $torchLevel, in: 0.05...1.0, step: 0.05)
                         }
                     }
+                }
+                .disabled(model.isSetupLocked)
+                    // Fixieren bleibt auch bei gesperrter Einrichtung möglich, Freigeben nicht.
                     Button(camera.isLocked ? "Belichtung und Fokus freigeben" : "Belichtung und Fokus fixieren") {
                         camera.setLocked(!camera.isLocked)
                     }
-                }
-                .disabled(model.isSetupLocked)
+                    .disabled(model.isSetupLocked && camera.isLocked)
                 } header: {
                     Text("Licht und Belichtung")
                 } footer: {
-                    Text("Richte Teil und Licht ein, warte bis das Bild scharf ist, und fixiere dann. So sehen alle Aufnahmen gleich aus. Die Fixierung wird mit dem Programm gespeichert und nach einem Neustart wiederhergestellt. Beim ersten Anlernen fixiert die App automatisch. Sind Teile angelernt, sind Kamera, Licht und ROI gesperrt; entsperren kannst du im Modus „Anlernen“ unter „Kamera einstellen“.")
+                    Text("Richte Teil und Licht ein, warte bis das Bild scharf ist, und fixiere dann. So sehen alle Aufnahmen gleich aus. Die Fixierung wird mit dem Programm gespeichert und nach einem Neustart mit denselben Werten (Belichtungszeit, ISO, Weißabgleich, Fokus) wiederhergestellt. Beim ersten Anlernen fixiert die App automatisch. Sind Teile angelernt, sind Kamera, Licht und ROI gesperrt; entsperren kannst du im Modus „Anlernen“ unter „Kamera einstellen“.")
                 }
 
                 Section {
