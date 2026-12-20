@@ -8,12 +8,14 @@ struct Stats: Codable {
     var nio = 0
     /// Prüfzeit: Summe, kürzeste und längste (ms), seit `since`.
     var durationSum = 0
+    /// Anzahl Prüfungen mit Zeitangabe (ältere Statistiken hatten keine).
+    var durationCount = 0
     var durationMin: Int?
     var durationMax: Int?
     var since: Date?
 
     var nioRate: Double { total > 0 ? Double(nio) / Double(total) : 0 }
-    var durationMean: Int? { total > 0 && durationSum > 0 ? durationSum / total : nil }
+    var durationMean: Int? { durationCount > 0 ? durationSum / durationCount : nil }
 
     init() { since = Date() }
 
@@ -24,6 +26,10 @@ struct Stats: Codable {
         io = try c.decodeIfPresent(Int.self, forKey: .io) ?? 0
         nio = try c.decodeIfPresent(Int.self, forKey: .nio) ?? 0
         durationSum = try c.decodeIfPresent(Int.self, forKey: .durationSum) ?? 0
+        // Ältere Stände ohne Zähler: Die Summe lässt sich keiner Anzahl zuordnen und wird verworfen.
+        // Der Durchschnitt beginnt mit der nächsten Prüfung neu, kürzeste und längste Zeit bleiben.
+        durationCount = try c.decodeIfPresent(Int.self, forKey: .durationCount) ?? 0
+        if durationCount == 0 { durationSum = 0 }
         durationMin = try c.decodeIfPresent(Int.self, forKey: .durationMin)
         durationMax = try c.decodeIfPresent(Int.self, forKey: .durationMax)
         since = try c.decodeIfPresent(Date.self, forKey: .since)
@@ -299,6 +305,7 @@ final class AppModel: ObservableObject {
         stats.total += 1
         if verdict == .io { stats.io += 1 } else { stats.nio += 1 }
         stats.durationSum += ms
+        stats.durationCount += 1
         stats.durationMin = min(stats.durationMin ?? ms, ms)
         stats.durationMax = max(stats.durationMax ?? ms, ms)
         saveStats()
@@ -364,17 +371,9 @@ final class AppModel: ObservableObject {
             }.value
             let wasEmpty = classifier.samples.isEmpty
             try classifier.add(label: label, prints: prints, image: cropped)
-            if label == .io { roi.setOverlay(image) }
             error = nil
             info = "\(label.rawValue)-Teil angelernt (\(classifier.count(label)) insgesamt)."
-            setupUnlocked = false
-            if wasEmpty && !camera.isLocked {
-                // Ab dem ersten angelernten Teil sollen alle Aufnahmen gleich belichtet sein.
-                camera.setLocked(true)
-                info! += " Belichtung und Fokus wurden fixiert, Kamera und ROI sind gesperrt."
-            } else if wasEmpty {
-                info! += " Kamera und ROI sind jetzt gesperrt."
-            }
+            afterTeach(label: label, image: image, wasEmpty: wasEmpty)
         } catch {
             self.error = error.localizedDescription
         }
@@ -426,11 +425,28 @@ final class AppModel: ObservableObject {
                 }
                 return (try FeaturePrinter.makeSet(roiResult.image, grid: Classifier.grid), roiResult.image)
             }.value
+            let wasEmpty = classifier.samples.isEmpty
             try classifier.add(label: label, prints: prints, image: cropped)
             error = nil
             info = "Bild aus der Historie als \(label.rawValue) angelernt (\(classifier.count(label)) insgesamt)."
+            afterTeach(label: label, image: image, wasEmpty: wasEmpty)
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Gemeinsame Schritte nach jedem Anlernen (Kamera oder Historie): Referenzbild-Overlay,
+    /// Einrichtung wieder sperren und Belichtung fixieren, falls sie frei ist.
+    private func afterTeach(label: Verdict, image: CGImage, wasEmpty: Bool) {
+        if label == .io { roi.setOverlay(image) }
+        let wasUnlocked = setupUnlocked
+        setupUnlocked = false
+        if !camera.isLocked {
+            // Sobald Teile angelernt sind, sollen alle Aufnahmen gleich belichtet sein.
+            camera.setLocked(true)
+            info! += " Belichtung und Fokus wurden fixiert, Kamera und ROI sind gesperrt."
+        } else if wasEmpty || wasUnlocked {
+            info! += " Kamera und ROI sind jetzt gesperrt."
         }
     }
 

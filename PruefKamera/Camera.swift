@@ -234,15 +234,24 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     /// Fixiert die aktuellen Werte, damit jede Aufnahme gleich aussieht.
     /// `persist`: als Einstellung des Programms merken (wird nach Neustart und Kamerawechsel wiederhergestellt).
     func setLocked(_ locked: Bool, persist: Bool = true) {
-        if persist { UserDefaults.standard.set(locked, forKey: AppSettings.Key.exposureLocked) }
+        if persist {
+            UserDefaults.standard.set(locked, forKey: AppSettings.Key.exposureLocked)
+            if !locked { UserDefaults.standard.removeObject(forKey: AppSettings.Key.exposureValues) }
+        }
         sessionQueue.async { [weak self] in
             guard let self, let device = self.device else { return }
             do {
                 try device.lockForConfiguration()
                 if locked {
-                    if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
-                    if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
-                    if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
+                    // Beim Wiederherstellen dieselben Werte wie beim Fixieren einstellen,
+                    // nicht die, auf die sich die Automatik gerade eingestellt hat.
+                    let restored = !persist && self.applyStoredValues(device)
+                    if !restored {
+                        if device.isFocusModeSupported(.locked) { device.focusMode = .locked }
+                        if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
+                        if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
+                    }
+                    if persist { self.storeValues(device) }
                 } else {
                     if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
                     if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
@@ -257,6 +266,63 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
                 self.setStatus("Kamera-Einstellung fehlgeschlagen: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Speichert die aktuellen Werte der Kamera zur Fixierung (Muss auf der sessionQueue laufen).
+    private func storeValues(_ device: AVCaptureDevice) {
+        let gains = device.deviceWhiteBalanceGains
+        let values: [String: Any] = [
+            "camera": currentChoice.rawValue,
+            "duration": device.exposureDuration.seconds,
+            "iso": Double(device.iso),
+            "red": Double(gains.redGain),
+            "green": Double(gains.greenGain),
+            "blue": Double(gains.blueGain),
+            "lens": Double(device.lensPosition),
+        ]
+        UserDefaults.standard.set(values, forKey: AppSettings.Key.exposureValues)
+    }
+
+    /// Stellt gespeicherte Werte ein, wenn sie zur aktiven Kamera gehören. Muss auf der sessionQueue laufen,
+    /// mit lockForConfiguration. Gibt false zurück, wenn keine passenden Werte vorliegen.
+    private func applyStoredValues(_ device: AVCaptureDevice) -> Bool {
+        guard
+            let values = UserDefaults.standard.dictionary(forKey: AppSettings.Key.exposureValues),
+            values["camera"] as? String == currentChoice.rawValue,
+            let duration = values["duration"] as? Double, duration > 0,
+            let iso = values["iso"] as? Double,
+            let red = values["red"] as? Double, let green = values["green"] as? Double, let blue = values["blue"] as? Double,
+            let lens = values["lens"] as? Double
+        else { return false }
+
+        if device.isExposureModeSupported(.custom) {
+            let format = device.activeFormat
+            let minD = format.minExposureDuration.seconds, maxD = format.maxExposureDuration.seconds
+            let d = CMTime(seconds: min(max(duration, minD), maxD), preferredTimescale: 1_000_000_000)
+            let i = Float(min(max(iso, Double(format.minISO)), Double(format.maxISO)))
+            device.setExposureModeCustom(duration: d, iso: i, completionHandler: nil)
+        } else if device.isExposureModeSupported(.locked) {
+            device.exposureMode = .locked
+        }
+
+        if device.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
+            let maxGain = device.maxWhiteBalanceGain
+            func clamp(_ v: Double) -> Float { min(max(Float(v), 1), maxGain) }
+            let gains = AVCaptureDevice.WhiteBalanceGains(redGain: clamp(red), greenGain: clamp(green), blueGain: clamp(blue))
+            device.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
+        } else if device.isWhiteBalanceModeSupported(.locked) {
+            device.whiteBalanceMode = .locked
+        }
+
+        // Manueller Fokus hat Vorrang (wird von applyLens eingestellt).
+        if !AppSettings.manualFocus {
+            if device.isLockingFocusWithCustomLensPositionSupported {
+                device.setFocusModeLocked(lensPosition: Float(min(max(lens, 0), 1)), completionHandler: nil)
+            } else if device.isFocusModeSupported(.locked) {
+                device.focusMode = .locked
+            }
+        }
+        return true
     }
 
     // MARK: Licht

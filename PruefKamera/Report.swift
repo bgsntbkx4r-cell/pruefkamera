@@ -6,7 +6,11 @@ import UIKit
 enum Report {
     static func makePDF(model: AppModel, options: Exporter.Options) throws -> URL {
         let history = model.history
-        let records = history.records.filter { options.includes($0) }
+        // Statistik immer über alle Prüfungen im Zeitraum. „Nur niO“ betrifft nur die Liste;
+        // die Liste im Bericht enthält ohnehin nur niO-Prüfungen.
+        var periodOnly = options
+        periodOnly.onlyNIO = false
+        let records = history.records.filter { periodOnly.includes($0) }
         let nio = records.filter { $0.verdict == .nio }
         let io = records.count - nio.count
         let durations = records.map(\.durationMs)
@@ -56,7 +60,7 @@ enum Report {
         let header: [String] = {
             var lines = ["Zeitraum: \(range)", "Erstellt: \(dateFormat.string(from: Date()))",
                          "Werkzeug: \(AppSettings.tool.title)   ·   Kamera: \(AppSettings.camera.title)"]
-            if onlyNIO { lines.append("Filter: nur niO-Prüfungen") }
+            if onlyNIO { lines.append("Filter: nur niO-Prüfungen (Statistik über alle Prüfungen im Zeitraum)") }
             if AppSettings.tool == .llm {
                 lines.append("KI-Modell: \(AppSettings.llmModel)")
                 if AppSettings.llmMode == .question {

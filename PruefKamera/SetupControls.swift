@@ -47,15 +47,18 @@ struct CameraControls: View {
                             Slider(value: $torchLevel, in: 0.05...1.0, step: 0.05)
                         }
                     }
-                    Button {
-                        camera.setLocked(!camera.isLocked)
-                    } label: {
-                        Label(camera.isLocked ? "Belichtung und Fokus freigeben" : "Belichtung und Fokus fixieren",
-                              systemImage: camera.isLocked ? "lock.open" : "lock")
-                    }
-                    .font(.callout)
                 }
                 .disabled(model.isSetupLocked)
+                // Fixieren ändert die Einrichtung nicht und bleibt deshalb auch im gesperrten Zustand möglich.
+                // Freigeben ist gesperrt, solange die Einrichtung gesperrt ist.
+                Button {
+                    camera.setLocked(!camera.isLocked)
+                } label: {
+                    Label(camera.isLocked ? "Belichtung und Fokus freigeben" : "Belichtung und Fokus fixieren",
+                          systemImage: camera.isLocked ? "lock.open" : "lock")
+                }
+                .font(.callout)
+                .disabled(model.isSetupLocked && camera.isLocked)
             }
             .padding(.top, 4)
         } label: {
@@ -87,6 +90,7 @@ struct CameraControls: View {
 struct SetupLockBanner: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var classifier: Classifier
+    @EnvironmentObject private var trainer: Trainer
     @State private var confirm = false
 
     var body: some View {
@@ -103,9 +107,13 @@ struct SetupLockBanner: View {
             .padding(8)
             .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             .confirmationDialog("Kamera und ROI entsperren?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Angelernte Bilder löschen und neu anlernen", role: .destructive) {
-                    classifier.removeAll()
-                    model.setupUnlocked = false
+                // Während Training oder Prüfung liest die App die Bilddateien: dann nicht löschen.
+                if !trainer.isTraining && !model.isBusy {
+                    Button("Angelernte Bilder löschen und neu anlernen", role: .destructive) {
+                        guard !trainer.isTraining, !model.isBusy else { return }
+                        classifier.removeAll()
+                        model.setupUnlocked = false
+                    }
                 }
                 Button("Entsperren, Bilder behalten") { model.setupUnlocked = true }
                 Button("Abbrechen", role: .cancel) {}
